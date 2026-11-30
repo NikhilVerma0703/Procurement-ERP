@@ -4,7 +4,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { purchaseCan } from "@/lib/purchase/access";
 import { docNames } from "@/lib/purchase/doc/list-data";
-import { screenBySegment } from "@/lib/purchase/doc/screens";
+import { GATE_ENTRY_SCREEN, RECEIPT_SCREEN, screenBySegment } from "@/lib/purchase/doc/screens";
 import { addRecordAttachment, ATTACHMENT_TOO_BIG, MAX_ATTACHMENT_BYTES } from "@/lib/purchase/orders/attachments";
 import { FORM_OVERHEAD_BYTES } from "@/lib/purchase/orders/attachment-limit";
 import { purchaseGate, purchaseRefusal } from "@/lib/purchase/server/gate";
@@ -18,7 +18,7 @@ const answer = (status: number, body: Record<string, unknown>) => NextResponse.j
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ doctype: string; id: string }> }) {
   const { doctype, id: raw } = await params;
-  const s = screenBySegment(doctype);
+  const s = screenBySegment(doctype) ?? [GATE_ENTRY_SCREEN, RECEIPT_SCREEN].find((x) => x.path === `/purchase/${doctype}`);
   if (!s) return answer(404, { ok: false, error: "Not found" });
   const g = await purchaseGate(s.gate ?? "stock");
   if (!g.ok || !g.user) return answer(g.status, { ok: false, error: g.status === 401 ? purchaseRefusal(g) : "You are not permitted to do this." });

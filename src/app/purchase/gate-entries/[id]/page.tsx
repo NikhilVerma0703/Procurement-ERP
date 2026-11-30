@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { OrderFooter } from "@/components/purchase/activity/OrderFooter";
 import { GateEntryForm } from "@/components/purchase/stock/GateEntryForm";
+import { RecordSidebarServer, WithFormSidebar } from "@/components/purchase/collab/RecordSidebarServer";
+import { GATE_ENTRY_SCREEN } from "@/lib/purchase/doc/screens";
 import { loadDocActivity } from "@/lib/purchase/doc/activity";
 import { layoutInFy } from "@/lib/purchase/doc/fy-layout";
 import { LAYOUTS } from "@/lib/purchase/doc/layouts";
@@ -30,7 +32,7 @@ export default async function GateEntryPage({ params }: { params: Promise<{ id: 
   const { entry, doc, ids, amendment } = loaded;
   const [{ prev, next }, activity] = await Promise.all([adjacentGateEntries(db, id), loadDocActivity(GATE_ENTRY, entry.number, entry)]);
   return (
-    <>
+    <WithFormSidebar sidebar={<RecordSidebarServer screen={GATE_ENTRY_SCREEN} recordId={entry.id} user={gate.user} activity={activity} />}>
     <GateEntryForm
       key={String(doc.modified ?? "")}
       id={entry.id}
@@ -53,6 +55,6 @@ export default async function GateEntryPage({ params }: { params: Promise<{ id: 
       viewer={{ email: gate.user?.email ?? "", isAdmin: gate.tier === "ADMIN" }}
       canComment={false}
     />
-    </>
+    </WithFormSidebar>
   );
 }

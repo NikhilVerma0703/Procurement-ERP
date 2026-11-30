@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, ChevronRight, Printer } from "lucide-react";
 import { OrderFooter } from "@/components/purchase/activity/OrderFooter";
+import { RecordSidebarServer, WithFormSidebar } from "@/components/purchase/collab/RecordSidebarServer";
+import { RECEIPT_SCREEN } from "@/lib/purchase/doc/screens";
 import { Connections } from "@/components/purchase/doc/Connections";
 import { loadDocActivity } from "@/lib/purchase/doc/activity";
 import { DocumentView } from "@/components/purchase/doc/DocumentView";
@@ -11,7 +13,7 @@ import { PageHeader } from "@/components/purchase/layout/PageHeader";
 import { layoutInFy } from "@/lib/purchase/doc/fy-layout";
 import { LAYOUTS } from "@/lib/purchase/doc/layouts";
 import { transactionLabels } from "@/lib/purchase/doc/transaction";
-import { gateEntryPath, masterPath, orderPath, receiptPath, receiptPrintPath } from "@/lib/purchase/routes";
+import { gateEntryPath, masterPath, orderPath, receiptPath, receiptPrintPath, PURCHASE_PATHS } from "@/lib/purchase/routes";
 import { db } from "@/lib/purchase/server/db";
 import { purchasePageGate } from "@/lib/purchase/server/page";
 import { receiptIndicator } from "@/lib/purchase/stock/receipt-status";
@@ -65,6 +67,9 @@ export default async function PurchaseReceiptPage({ params }: { params: Promise<
       {next ? <Link href={receiptPath(next)} className="po-btn-secondary" title="Next Document" aria-label="Next Document"><ChevronRight className="h-4 w-4" /></Link> : null}
     </div>
   );
+  const sidebar = <RecordSidebarServer screen={RECEIPT_SCREEN} recordId={receipt.id} user={gate.user} activity={activity} />;
+  // A submitted receipt's View ▾ › Stock Ledger (stock_controller.js show_stock_ledger): the report for this voucher.
+  const ledgerHref = `${PURCHASE_PATHS.stockLedger}?${new URLSearchParams({ voucher_no: receipt.number, company: String(doc.company ?? ""), from_date: String(doc.posting_date ?? ""), to_date: String(doc.modified ?? doc.posting_date ?? "").slice(0, 10) })}`;
   const footer = (
     <OrderFooter
       orderId={receipt.id}
@@ -81,6 +86,7 @@ export default async function PurchaseReceiptPage({ params }: { params: Promise<
     return (
       <>
         <PageHeader crumbs={["Stock", "Purchase Receipt", receipt.number]} title={receipt.title ?? receipt.number} actions={navigation} />
+        <WithFormSidebar sidebar={sidebar}>
         <ReceiptForm
           key={String(stored.doc.modified ?? "")}
           id={receipt.id}
@@ -92,6 +98,7 @@ export default async function PurchaseReceiptPage({ params }: { params: Promise<
           companyCurrency={companyCurrency}
         />
         {footer}
+        </WithFormSidebar>
       </>
     );
   }
@@ -103,11 +110,15 @@ export default async function PurchaseReceiptPage({ params }: { params: Promise<
         badge={<IndicatorPill label={ind.label} colour={ind.colour} />}
         actions={
           <>
+            {receipt.docStatus === "SUBMITTED" && (
+              <Link href={ledgerHref} className="po-btn-secondary" title="View › Stock Ledger">View › Stock Ledger</Link>
+            )}
             {navigation}
             {receipt.docStatus === "SUBMITTED" && <ReceiptCancelButton id={receipt.id} number={receipt.number} modified={String(doc.modified ?? "")} />}
           </>
         }
       />
+      <WithFormSidebar sidebar={sidebar}>
       <section className="po-card">
         <DocumentView
           layout={LAYOUTS["Purchase Receipt"]}
@@ -130,6 +141,7 @@ export default async function PurchaseReceiptPage({ params }: { params: Promise<
       </section>
       {/* The old form's timeline: history, comments, emails. */}
       {footer}
+      </WithFormSidebar>
     </>
   );
 }
