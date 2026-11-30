@@ -28,6 +28,8 @@ import { formatCurrency, formatDateTime } from "@/lib/purchase/format";
 import { likesOf, NO_LIKES } from "@/lib/purchase/likes";
 import { openAssignments } from "@/lib/purchase/collab/assignments";
 import { savedFilters, tagsOf } from "@/lib/purchase/collab/tags";
+import { RecordSidebar } from "@/components/purchase/collab/FormSidebar";
+import { recordAttachments } from "@/lib/purchase/orders/attachments";
 import type { ListField, ListFieldType } from "@/lib/purchase/orders/list";
 import { PURCHASE_API_ROOT, PURCHASE_PATHS } from "@/lib/purchase/routes";
 import { purchasePageGate } from "@/lib/purchase/server/page";
@@ -204,11 +206,36 @@ export async function DocRecordPage({ screen, id }: { screen: DocScreen; id: str
   if (!loaded) notFound();
   const l = layoutOf(screen);
   const children = childLayoutsOf(screen);
-  const [{ prev, next }, activity, hrefs] = await Promise.all([
+  const [{ prev, next }, activity, hrefs, assigned, tags, attachments, likes] = await Promise.all([
     adjacentDocs(screen, id),
     loadDocActivity(screen.doctype, loaded.name, loaded.stamps),
     linkHrefs(l, loaded.doc, children),
+    openAssignments(screen.doctype, [loaded.id]),
+    tagsOf(screen.doctype, [loaded.id]),
+    recordAttachments(screen.doctype, loaded.id),
+    likesOf(screen.key, [loaded.id], gate.user?.email ?? ""),
   ]);
+  const viewer = gate.user?.email ?? "";
+  // The old form's left column (collab/FormSidebar.tsx).
+  const sidebar = (
+    <RecordSidebar
+      doctype={screen.doctype}
+      recordId={loaded.id}
+      segment={screen.path.replace(/^\/purchase\//, "")}
+      likeKind={screen.key}
+      likes={likes[loaded.id] ?? NO_LIKES}
+      canLike={purchaseCan(gate.user, "like")}
+      viewer={viewer}
+      canEdit={purchaseCan(gate.user, screen.gate ?? "stock")}
+      canAttach={purchaseCan(gate.user, "attach")}
+      assignees={assigned[loaded.id] ?? []}
+      tags={tags[loaded.id] ?? []}
+      attachments={attachments}
+      commentCount={activity.items.filter((i) => i.type === "comment").length}
+      created={activity.created}
+      edited={activity.edited}
+    />
+  );
   const footer = (
     <OrderFooter
       orderId={loaded.id}
@@ -238,12 +265,13 @@ export async function DocRecordPage({ screen, id }: { screen: DocScreen; id: str
           buttons={formButtons(screen.doctype, loaded.name, { itemGroups: PURCHASE_PATHS.itemGroups, items: PURCHASE_PATHS.items, itemPrices: PURCHASE_PATHS.itemPrices })}
           hrefs={Object.fromEntries(hrefs)}
           canWrite={purchaseCan(gate.user, "stock")}
-          printHref={l.isSubmittable ? `${screen.path}/${encodeURIComponent(loaded.id)}/print` : null}
+          printHref={`${screen.path}/${encodeURIComponent(loaded.id)}/print`}
           create={createMenuOf(screen, loaded.doc, loaded.name)}
           module={screen.card === "Buying" ? "Buying" : "Stock"}
           view={viewMenuOf(screen, loaded.doc, loaded.name)}
+          sidebar={sidebar}
+          footer={footer}
         />
-        {footer}
       </>
     );
   }
@@ -262,17 +290,22 @@ export async function DocRecordPage({ screen, id }: { screen: DocScreen; id: str
           </div>
         }
       />
-      <section className="po-card">
-        <DocumentView
-          layout={l}
-          doc={loaded.doc}
-          options={{
-            currency: str(loaded.doc.currency) || "INR",
-            href: (_table, f, value) => (f.options ? hrefs.get(`${f.options}\u0000${value}`) ?? null : null),
-          }}
-        />
-      </section>
-      {footer}
+      <div className="flex items-start gap-5">
+        <aside className="hidden w-[200px] shrink-0 lg:block" aria-label="Form sidebar">{sidebar}</aside>
+        <div className="min-w-0 flex-1">
+          <section className="po-card">
+            <DocumentView
+              layout={l}
+              doc={loaded.doc}
+              options={{
+                currency: str(loaded.doc.currency) || "INR",
+                href: (_table, f, value) => (f.options ? hrefs.get(`${f.options}\u0000${value}`) ?? null : null),
+              }}
+            />
+          </section>
+          {footer}
+        </div>
+      </div>
     </>
   );
 }

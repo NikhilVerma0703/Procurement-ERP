@@ -6,6 +6,8 @@ import { OrderSidebar } from "@/components/purchase/activity/OrderSidebar";
 import { OrderForm } from "@/components/purchase/form/OrderForm";
 import { purchaseCan } from "@/lib/purchase/access";
 import { likesOf, NO_LIKES } from "@/lib/purchase/likes";
+import { openAssignments } from "@/lib/purchase/collab/assignments";
+import { tagsOf } from "@/lib/purchase/collab/tags";
 import { loadOrderActivity } from "@/lib/purchase/orders/activity";
 import { formMasters, loadOrderDoc } from "@/lib/purchase/orders/form-load";
 import { PO_LAYOUTS } from "@/lib/purchase/pdf/layouts/index";
@@ -29,7 +31,9 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
   const doc = await loadOrderDoc(id);
   if (!doc) notFound();
   const user = gate.user!;
-  const [masters, activity, likes] = await Promise.all([formMasters(), loadOrderActivity(doc.id!), likesOf("orders", [doc.id!], user.email)]);
+  const [masters, activity, likes, assigned, tags] = await Promise.all([
+    formMasters(), loadOrderActivity(doc.id!), likesOf("orders", [doc.id!], user.email), openAssignments("Purchase Order", [doc.id!]), tagsOf("Purchase Order", [doc.id!]),
+  ]);
   const allowed = [
     ...allowedActions(gate.user, {
       docStatus: doc.docStatus,
@@ -64,6 +68,9 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             created={activity.created}
             edited={activity.edited}
             canAttach={purchaseCan(user, "attach")}
+            assignees={assigned[doc.id!] ?? []}
+            tags={tags[doc.id!] ?? []}
+            viewer={user.email}
           />
         )
       }

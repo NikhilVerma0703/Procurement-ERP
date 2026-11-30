@@ -131,7 +131,13 @@ function FieldBlock({ f, label, value, row, table, editable, onChange, lookup, e
 }) {
   if (f.fieldtype === "Heading") return <h4 className="text-[13px] font-semibold text-gray-800">{label}</h4>;
   if (f.fieldtype === "Check") {
-    return <CheckInput label={label} checked={Boolean(numberOf(value))} disabled={!editable} onChange={(v) => onChange(v ? 1 : 0)} />;
+    // Frappe drew a checkbox's description under it ("Only leaf nodes are allowed in transaction").
+    return (
+      <div>
+        <CheckInput label={label} checked={Boolean(numberOf(value))} disabled={!editable} onChange={(v) => onChange(v ? 1 : 0)} />
+        {editable && f.description && <p className="mt-1 text-xs text-gray-500">{f.description}</p>}
+      </div>
+    );
   }
   return (
     <Field label={label} required={f.reqd} error={error} description={editable ? f.description : undefined}>

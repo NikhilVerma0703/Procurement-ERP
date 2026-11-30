@@ -9,8 +9,9 @@
 //     on hover it names who liked it (added by owner decision 19-11-2026); the
 //     count takes you to the comment box;
 //   * who last edited the PO, and who created it.
-// Left out, as unused in 2.5 years (plan §5: kept out unless the owner says
-// otherwise): Assigned To (0 POs), Shared With, Tags (0), Follow.
+// Assigned To and Tags were added on the owner's word (30-11-2026: "Build all of them"; the list's Assign To
+// and Add Tags are the same records). Shared With and Follow stay out (sharing gave access the module grants
+// by role; following sent change e-mails).
 import { Lock, MessageSquare, Paperclip, Plus, Unlock, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -20,6 +21,7 @@ import { ConfirmDialog } from "@/components/purchase/form/Grid";
 import type { LikeInfo } from "@/lib/purchase/like-rules";
 import type { OrderAttachment } from "@/lib/purchase/orders/activity";
 import { LikeButton } from "../likes/LikeButton";
+import { AssignedToSection, TagsSection } from "../collab/FormSidebar";
 import { AttachDialog } from "./AttachDialog";
 import { When } from "./bits";
 
@@ -37,6 +39,9 @@ export function OrderSidebar({
   created,
   edited,
   canAttach,
+  assignees = [],
+  tags = [],
+  viewer = "",
 }: {
   orderId: string;
   attachments: OrderAttachment[];
@@ -46,6 +51,9 @@ export function OrderSidebar({
   created: Person;
   edited: Person;
   canAttach: boolean;
+  assignees?: { email: string; name: string }[];
+  tags?: string[];
+  viewer?: string;
 }) {
   const router = useRouter();
   const [attaching, setAttaching] = useState(false);
@@ -70,6 +78,7 @@ export function OrderSidebar({
 
   return (
     <div className="space-y-5 text-[13px] text-gray-600">
+      <AssignedToSection doctype="Purchase Order" recordId={orderId} people={assignees} viewer={viewer} canEdit />
       <section aria-labelledby="po-attachments">
         <h3 id="po-attachments" className="mb-2 flex items-center gap-1.5 text-xs font-medium text-gray-500">
           <Paperclip className="h-3.5 w-3.5" aria-hidden /> Attachments
@@ -104,6 +113,8 @@ export function OrderSidebar({
           )}
         </ul>
       </section>
+
+      <TagsSection doctype="Purchase Order" recordId={orderId} tags={tags} canEdit />
 
       <div className="flex items-center gap-1.5 text-gray-500">
         {/* A like adds a line to the timeline below: refresh to show it. */}

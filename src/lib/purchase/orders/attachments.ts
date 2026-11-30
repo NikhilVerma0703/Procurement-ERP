@@ -26,16 +26,8 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
 /** The URL as Frappe quoted it in the timeline (quote(file_url, safe="/:")). */
 const quoteUrl = (url: string) => encodeURI(url).replace(/[?#]/g, encodeURIComponent);
 
-export async function addAttachment(
-  user: PurchaseUser,
-  orderId: string,
-  file: { name: string; bytes: Buffer; isPrivate: boolean },
-): Promise<ActionResult<{ id: string; fileName: string }>> {
-  if (!file.bytes.length) return { ok: false, error: "The file is empty." };
-  if (file.bytes.length > MAX_ATTACHMENT_BYTES) return { ok: false, error: ATTACHMENT_TOO_BIG };
-  const order = await db.purchaseOrder.findUnique({ where: { id: orderId }, select: { id: true, number: true } });
-  if (!order) return { ok: false, error: "Purchase Order not found" };
-
+/** The file kept in the store (the same bytes reused), and its name and URL as Frappe gave them. */
+async function storeFile(file: { name: string; bytes: Buffer; isPrivate: boolean }) {
   const hash = createHash("md5").update(file.bytes).digest("hex");
   const folder = file.isPrivate ? "private" : "public";
   let fileName = cleanFileName(file.name);
@@ -54,6 +46,19 @@ export async function addAttachment(
     if (!(await readStoredPath(storagePath))) await writeStoredPath(storagePath, file.bytes);
   }
   const fileUrl = `${file.isPrivate ? "/private" : ""}/files/${fileName}`;
+  return { hash, fileName, storagePath, fileUrl };
+}
+
+export async function addAttachment(
+  user: PurchaseUser,
+  orderId: string,
+  file: { name: string; bytes: Buffer; isPrivate: boolean },
+): Promise<ActionResult<{ id: string; fileName: string }>> {
+  if (!file.bytes.length) return { ok: false, error: "The file is empty." };
+  if (file.bytes.length > MAX_ATTACHMENT_BYTES) return { ok: false, error: ATTACHMENT_TOO_BIG };
+  const order = await db.purchaseOrder.findUnique({ where: { id: orderId }, select: { id: true, number: true } });
+  if (!order) return { ok: false, error: "Purchase Order not found" };
+  const { hash, fileName, storagePath, fileUrl } = await storeFile(file);
   const now = new Date();
   const row = await db.$transaction(async (tx) => {
     const a = await tx.purchaseAttachment.create({
@@ -77,6 +82,41 @@ export async function addAttachment(
   return { ok: true, value: { id: row.id, fileName } };
 }
 
+/** A file attached to another record (a Stock or master record's sidebar), noted on its timeline. */
+export async function addRecordAttachment(
+  user: PurchaseUser,
+  record: { doctype: string; id: string; name: string },
+  file: { name: string; bytes: Buffer; isPrivate: boolean },
+): Promise<ActionResult<{ id: string; fileName: string }>> {
+  if (!file.bytes.length) return { ok: false, error: "The file is empty." };
+  if (file.bytes.length > MAX_ATTACHMENT_BYTES) return { ok: false, error: ATTACHMENT_TOO_BIG };
+  const { hash, fileName, storagePath, fileUrl } = await storeFile(file);
+  const now = new Date();
+  const row = await db.$transaction(async (tx) => {
+    const a = await tx.purchaseAttachment.create({
+      data: {
+        doctype: record.doctype, recordId: record.id, recordName: record.name, fileName, fileUrl, isPrivate: file.isPrivate,
+        fileSize: file.bytes.length, contentHash: hash, storagePath, uploadedBy: user.email, uploadedAt: now,
+      },
+      select: { id: true },
+    });
+    await tx.purchaseDocEvent.create({
+      data: {
+        source: "app", doctype: record.doctype, docName: record.name, kind: "ATTACHMENT", subject: "Attachment", at: now, byEmail: user.email,
+        content: `Added <a href="${escapeHtml(quoteUrl(fileUrl))}" target="_blank">${escapeHtml(fileName)}</a>${file.isPrivate ? ' <i class="fa fa-lock text-warning"></i>' : ""}`,
+      },
+    });
+    return a;
+  });
+  return { ok: true, value: { id: row.id, fileName } };
+}
+
+/** A record's attachments, oldest first (the sidebar shows the newest first). */
+export async function recordAttachments(doctype: string, recordId: string) {
+  const rows = await db.purchaseAttachment.findMany({ where: { doctype, recordId }, orderBy: { uploadedAt: "asc" }, select: { id: true, fileName: true, isPrivate: true } });
+  return rows.map((a) => ({ id: a.id, fileName: a.fileName, isPrivate: a.isPrivate, href: `/api/purchase/attachments/${encodeURIComponent(a.id)}` }));
+}
+
 export async function removeAttachment(user: PurchaseUser, id: string): Promise<ActionResult<{ orderId: string | null }>> {
   const a = await db.purchaseAttachment.findUnique({ where: { id }, include: { order: { select: { id: true, number: true } } } });
   if (!a) return { ok: false, error: "Attachment not found" };
@@ -94,6 +134,11 @@ export async function removeAttachment(user: PurchaseUser, id: string): Promise<
           byEmail: user.email,
           content: `Removed ${escapeHtml(a.fileName)}`,
         },
+      });
+    }
+    if (a.doctype && a.recordName) {
+      await tx.purchaseDocEvent.create({
+        data: { source: "app", doctype: a.doctype, docName: a.recordName, kind: "ATTACHMENT", subject: "Attachment Removed", at: new Date(), byEmail: user.email, content: `Removed ${escapeHtml(a.fileName)}` },
       });
     }
   });

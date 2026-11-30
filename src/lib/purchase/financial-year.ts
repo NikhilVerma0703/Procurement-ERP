@@ -5,8 +5,9 @@
 // "PR/25-26/.MM-", "GE-25-26-.#####" were still taken in November 2026 (FY 2026-27), and Stock Entry's
 // "MAT-STE/24-25/" a year before that. Here a series written with such a year ("25-26": two two-digit
 // years, the second the first plus one) is put in the financial year of the document's own date —
-// India's, 1 April to 31 March: PUR-ORD/26-27/… now, PUR-ORD/27-28/… from 01-04-2027. Numbers already
-// given stay as they are.
+// India's, 1 April to 31 March: PUR-ORD/26-27/… now, PUR-ORD/27-28/… from 01-04-2027. The records already
+// numbered were renamed the same way on 30-11-2026 (owner: "in all previous records also"; their numbers
+// kept — scripts/fy-rename.ts, run again after any new import of the old site's backup).
 //
 // The count (owner's choice, 26-11-2026): FY 2026-27 continues the count its series had reached under
 // the old year (the next PO is PUR-ORD/26-27/02563, after PUR-ORD/25-26/02562), since the old site never

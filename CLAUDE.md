@@ -23,6 +23,7 @@ npm run golden:ledger # the FIFO valuation engine replays every entry of the old
 npm run check:material-requests  # every submitted Material Request worked out again = the old site's status, % Ordered, Completed Qty (rolled back)
 npm run check:stock-entry  # a Material Issue, Receipt and Cancel posted to the ledger and checked (rolled back)
 npm run import:erpnext  # load the newest backup in data/erpnext-backup (another machine's DB: --target <host>)
+npm run rename:fy -- --apply  # after every import: documents renamed to their own date's financial year (owner, 30-11-2026; without --apply it reports)
 npm run verify:erpnext  # read-only: does the database still equal the backup?
 npm run merge:sql  # rebuild merge/ for the Main ERP after any schema change
 npm run export:data -- --out "<folder>"  # every record as readable Excel, by the old menus (company data: outside the repo)

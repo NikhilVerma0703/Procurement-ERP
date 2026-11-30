@@ -1440,10 +1440,15 @@ model PurchaseAttachment {
   storagePath String?  @map("storage_path")
   uploadedBy  String?  @map("uploaded_by")
   uploadedAt  DateTime @default(now()) @map("uploaded_at")
+  /// Another record's attachment (a Stock or master record; 30-11-2026): its DocType, id and name.
+  doctype     String?
+  recordId    String?  @map("record_id")
+  recordName  String?  @map("record_name")
 
   order PurchaseOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+  @@index([doctype, recordId])
   @@map("purchase_attachments")
 }
 

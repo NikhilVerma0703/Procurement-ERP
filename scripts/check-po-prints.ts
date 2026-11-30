@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { db } from "@/lib/purchase/server/db";
 import { orderPrint } from "@/lib/purchase/print/po-print";
+import { asOldSite, findByOldName } from "./old-names";
 
 const OLD: Record<string, [string, string]> = {
   "PUR-ORD/25-26/02512 | PDF PO": ["1d98881305029ee1", "3c807e03457e4866"],
@@ -71,11 +72,11 @@ async function main() {
   let bad = 0;
   for (const key of Object.keys(OLD)) {
     const [number, format] = key.split(" | ");
-    const o = await db.purchaseOrder.findUnique({ where: { number }, select: { id: true } });
+    const o = await findByOldName(number, (n) => db.purchaseOrder.findUnique({ where: { number: n }, select: { id: true } }));
     if (!o) throw new Error(`${number} is not in the database`);
     const p = await orderPrint(o.id, format, { localImages: false });
     if (!p.ok) throw new Error(p.error);
-    const b = fingerprint(between(p.html, '<div class="print-format">', "</div></div></body>"));
+    const b = fingerprint(asOldSite(between(p.html, '<div class="print-format">', "</div></div></body>")));
     const s = fingerprint(between(p.html, '<style id="print-style">', "</style>"));
     const ok = b === OLD[key][0] && s === OLD[key][1];
     if (!ok) bad++;

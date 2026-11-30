@@ -15,7 +15,7 @@ import { PURCHASE_API_ROOT } from "@/lib/purchase/routes";
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-export function AttachDialog({ orderId, onClose, onUploaded }: { orderId: string; onClose: () => void; onUploaded: () => void }) {
+export function AttachDialog({ orderId, uploadUrl, onClose, onUploaded }: { orderId?: string; /** Where the file is posted (a record other than a PO). */ uploadUrl?: string; onClose: () => void; onUploaded: () => void }) {
   const [files, setFiles] = useState<{ file: File; isPrivate: boolean }[]>([]);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -38,7 +38,7 @@ export function AttachDialog({ orderId, onClose, onUploaded }: { orderId: string
         const body = new FormData();
         body.append("file", file);
         body.append("is_private", isPrivate ? "1" : "0");
-        const res = await fetch(`${PURCHASE_API_ROOT}/orders/${encodeURIComponent(orderId)}/attachments`, { method: "POST", body });
+        const res = await fetch(uploadUrl ?? `${PURCHASE_API_ROOT}/orders/${encodeURIComponent(orderId ?? "")}/attachments`, { method: "POST", body });
         const r = (await res.json().catch(() => ({ ok: false, error: `Upload failed (${res.status}).` }))) as { ok: boolean; error?: string };
         if (r.ok) done++;
         else toast.error(`${file.name}: ${r.error ?? "Upload failed."}`);

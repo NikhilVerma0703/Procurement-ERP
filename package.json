@@ -29,7 +29,8 @@
     "check:receipt-prints": "tsx --conditions=react-server scripts/check-receipt-prints.ts",
     "check:po-prints": "tsx --conditions=react-server scripts/check-po-prints.ts",
     "check:material-requests": "tsx --conditions=react-server scripts/check-material-requests.ts",
-    "check:stock-entry": "tsx --conditions=react-server scripts/check-stock-entry.ts"
+    "check:stock-entry": "tsx --conditions=react-server scripts/check-stock-entry.ts",
+    "rename:fy": "tsx --conditions=react-server scripts/fy-rename.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "5.9.1",

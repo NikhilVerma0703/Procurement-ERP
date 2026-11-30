@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { db } from "@/lib/purchase/server/db";
 import { RECEIPT_FORMAT_NAMES, receiptPrint } from "@/lib/purchase/print/receipt-print";
+import { asOldSite, findByOldName } from "./old-names";
 
 /** The old site's prints, 26-11-2026: [receipt, format] → [body, style] fingerprints. */
 const OLD: Record<string, [string, string]> = {
@@ -47,12 +48,12 @@ async function main() {
   let bad = 0;
   for (const key of Object.keys(OLD)) {
     const [number, format] = key.split(" | ");
-    const r = await db.purchaseReceipt.findUnique({ where: { number }, select: { id: true } });
+    const r = await findByOldName(number, (n) => db.purchaseReceipt.findUnique({ where: { number: n }, select: { id: true } }));
     if (!r) throw new Error(`${number} is not in the database`);
     if (!RECEIPT_FORMAT_NAMES.includes(format)) throw new Error(`No format ${format}`);
     const mine = await receiptPrint(r.id, format, { localImages: false });
     if (!mine.ok) throw new Error(mine.error);
-    const [b, s] = [fingerprint(body(mine.html)), fingerprint(style(mine.html))];
+    const [b, s] = [fingerprint(asOldSite(body(mine.html))), fingerprint(style(mine.html))];
     if (b === OLD[key][0] && s === OLD[key][1]) {
       console.log(`✓ ${key}: equal to the old print (body and style)`);
       continue;

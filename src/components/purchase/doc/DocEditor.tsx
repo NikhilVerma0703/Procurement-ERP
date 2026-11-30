@@ -59,6 +59,9 @@ export function DocEditor(props: {
   module?: string;
   /** A submitted record's View ▾ (Stock Ledger …). */
   view?: { label: string; href: string }[];
+  /** The form sidebar (left), and the timeline under the form. */
+  sidebar?: React.ReactNode;
+  footer?: React.ReactNode;
 }) {
   const { id, doctype, layout, childLayouts } = props;
   const router = useRouter();
@@ -324,7 +327,7 @@ export function DocEditor(props: {
                     {create.map((c) => <MenuItem key={c.label} onClick={() => { menu.setOpen(false); router.push(c.href); }}>{`Create > ${c.label}`}</MenuItem>)}
                     {props.printHref && docstatus !== 2 && <MenuItem onClick={() => { menu.setOpen(false); router.push(props.printHref!); }}>Print</MenuItem>}
                     <MenuItem onClick={() => { menu.setOpen(false); setJumping(true); }}>Jump to field</MenuItem>
-                    {props.canWrite && submittable && <MenuItem onClick={() => { menu.setOpen(false); router.push(`${props.listPath}/new?duplicate=${encodeURIComponent(id)}`); }}>Duplicate</MenuItem>}
+                    {props.canWrite && <MenuItem onClick={() => { menu.setOpen(false); router.push(`${props.listPath}/new?duplicate=${encodeURIComponent(id)}`); }}>Duplicate</MenuItem>}
                     <MenuItem onClick={() => { menu.setOpen(false); copyToClipboard(); }}>Copy to Clipboard</MenuItem>
                     <MenuItem onClick={() => { menu.setOpen(false); router.refresh(); }}>Reload</MenuItem>
                     {props.canWrite && !rules.readOnly && docstatus !== 1 && <MenuItem onClick={() => { menu.setOpen(false); remove(); }}>Delete</MenuItem>}
@@ -333,7 +336,7 @@ export function DocEditor(props: {
                 )}
               </div>
             )}
-            {!readOnly && (dirty || !id) && (
+            {!readOnly && (dirty || !id || !submittable) && (
               <button type="button" className="po-btn-primary" disabled={busy} onClick={() => save()} title="Save (Ctrl+S)">{busy ? "Saving…" : "Save"}</button>
             )}
             {submittable && props.canWrite && id && !dirty && docstatus === 0 && (
@@ -351,6 +354,9 @@ export function DocEditor(props: {
       {rules.readOnly && (
         <div className="mb-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-[13px] text-blue-800">This is a root item group and cannot be edited.</div>
       )}
+      <div className="flex items-start gap-5">
+      {props.sidebar && <aside className="hidden w-[200px] shrink-0 lg:block" aria-label="Form sidebar">{props.sidebar}</aside>}
+      <div className="min-w-0 flex-1">
       <section className="po-card" ref={formRef}>
         <DocumentForm
           layout={shownLayout}
@@ -363,6 +369,9 @@ export function DocEditor(props: {
           }}
         />
       </section>
+      {props.footer}
+      </div>
+      </div>
       {jumping && <JumpToField root={formRef.current} onTab={() => undefined} onClose={() => setJumping(false)} />}
       {confirm && <ConfirmDialog message={confirm.message} busy={busy} onNo={() => setConfirm(null)} onYes={() => { const c = confirm; setConfirm(null); c.run(); }} />}
     </>
