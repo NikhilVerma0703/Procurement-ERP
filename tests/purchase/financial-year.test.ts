@@ -1,7 +1,7 @@
 // Financial-year document numbers (owner, 26-11-2026): a new number carries the financial year of the
 // document's own date; FY 2026-27 continues the 25-26 count, later years start again.
 import { describe, expect, it } from "vitest";
-import { carryOverPrefix, fyFull, fyShort, fyStartOf, hasFinancialYear, sameSeries, seriesForDate, seriesInFy } from "@/lib/purchase/financial-year";
+import { carryOverPrefix, carryOverPrefixes, fyFull, fyShort, fyStartOf, hasFinancialYear, sameSeries, seriesForDate, seriesInFy } from "@/lib/purchase/financial-year";
 import { layoutInFy } from "@/lib/purchase/doc/fy-layout";
 import { LAYOUTS } from "@/lib/purchase/doc/layouts";
 import { seriesKey } from "@/lib/purchase/stock/receipt-meta";
@@ -69,5 +69,12 @@ describe("the forms' Series choices", () => {
     expect(pr.default).toBe("PR/26-27/.MM-");
     const ge = layoutInFy(LAYOUTS["Gate Entry"], "2027-05-01").fields.find((f) => f.fieldname === "naming_series")!;
     expect(ge.options!.split("\n")).toEqual(["GE-27-28-.#####", "GE-.{financial_year}.-.#####"]);
+  });
+});
+
+describe("a series the old site never switched", () => {
+  it("carries the count from the latest earlier year that has one (Stock Entry: MAT-STE/24-25/)", () => {
+    expect(carryOverPrefixes("MAT-STE/26-27/").slice(0, 2)).toEqual(["MAT-STE/25-26/", "MAT-STE/24-25/"]);
+    expect(carryOverPrefixes("PUR-ORD/27-28/")).toEqual([]);
   });
 });

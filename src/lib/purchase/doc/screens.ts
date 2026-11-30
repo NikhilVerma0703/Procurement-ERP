@@ -99,7 +99,8 @@ export const DOC_SCREENS: readonly DocScreen[] = [
   {
     key: "stockEntries", doctype: "Stock Entry", path: PURCHASE_PATHS.stockEntries, card: "Stock Transactions",
     store: table("purchase_stock_entries", { items: { table: "purchase_stock_entry_details", fk: "entry_id" } }),
-    sort: { field: "modified", order: "desc" }, editable: false,
+    // Entered here (owner, 26-11-2026: "+ Add Stock Entry … the complete functionality").
+    sort: { field: "modified", order: "desc" }, editable: true,
   },
   {
     key: "deliveryNotes", doctype: "Delivery Note", path: PURCHASE_PATHS.deliveryNotes, card: "Stock Transactions",

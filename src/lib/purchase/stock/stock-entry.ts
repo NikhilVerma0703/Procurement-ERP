@@ -240,7 +240,7 @@ export async function writeStockEntry(tx: Tx, id: string | null, legacy: Doc): P
   void _c;
   const entryId = id ? (await tx.purchaseStockEntry.update({ where: { id }, data, select: { id: true } })).id : (await tx.purchaseStockEntry.create({ data: cols, select: { id: true } })).id;
   await tx.purchaseStockEntryDetail.deleteMany({ where: { entryId } });
-  const rows = rowsOf(legacy.items) as Record<string, string | null>[];
+  const rows = (rowsOf(legacy.items) as Record<string, unknown>[]).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v === null || v === undefined ? null : String(v)])) as Record<string, string | null>);
   if (rows.length) {
     const codes = [...new Set(rows.map((r) => str(r.item_code)))];
     const whs = [...new Set(rows.flatMap((r) => [str(r.s_warehouse), str(r.t_warehouse)]).filter(Boolean))];

@@ -12,6 +12,8 @@ import { PageHeader } from "@/components/purchase/layout/PageHeader";
 import { purchaseCan } from "@/lib/purchase/access";
 import { loadDocActivity } from "@/lib/purchase/doc/activity";
 import { amendDoc, duplicateDoc, newDoc } from "@/lib/purchase/doc/doc-save";
+import { defaultLetterHead, stockEntryFromMaterialRequest } from "@/lib/purchase/stock/stock-entry";
+import { db } from "@/lib/purchase/server/db";
 import type { DoctypeLayout, LayoutField } from "@/lib/purchase/doc/layout";
 import { linkHrefs } from "@/lib/purchase/doc/link-hrefs";
 import { adjacentDocs, currencyDisplays, currencyOfField, listDocs, loadDoc, siteMoment } from "@/lib/purchase/doc/list-data";
@@ -173,6 +175,17 @@ function createMenuOf(screen: DocScreen, doc: Doc, name: string): { label: strin
   return [];
 }
 
+/**
+ * A submitted stock document's View ▾ (stock_controller.js show_stock_ledger): the Stock Ledger report
+ * for this voucher, from its posting date. Accounting Ledger is not offered: this module keeps no
+ * accounts (docs/12 §8, decision 3).
+ */
+function viewMenuOf(screen: DocScreen, doc: Doc, name: string): { label: string; href: string }[] {
+  if (screen.doctype !== "Stock Entry") return [];
+  const q = new URLSearchParams({ voucher_no: name, company: str(doc.company), from_date: str(doc.posting_date), to_date: str(doc.modified).slice(0, 10) || str(doc.posting_date) });
+  return [{ label: "Stock Ledger", href: `${PURCHASE_PATHS.stockLedger}?${q}` }];
+}
+
 /** Edit Filters' fields: the DocType's Select, Link, Data, Int and Check fields (list_sidebar_group_by.js). */
 const GROUP_TYPES = new Set(["Select", "Link", "Data", "Int", "Check"]);
 function groupFieldsOf(l: DoctypeLayout) {
@@ -228,6 +241,7 @@ export async function DocRecordPage({ screen, id }: { screen: DocScreen; id: str
           printHref={l.isSubmittable ? `${screen.path}/${encodeURIComponent(loaded.id)}/print` : null}
           create={createMenuOf(screen, loaded.doc, loaded.name)}
           module={screen.card === "Buying" ? "Buying" : "Stock"}
+          view={viewMenuOf(screen, loaded.doc, loaded.name)}
         />
         {footer}
       </>
@@ -270,8 +284,24 @@ export async function DocNewPage({ screen, searchParams }: { screen: DocScreen; 
   const { amend, duplicate, ...rest } = searchParams;
   const prefill = Object.fromEntries(Object.entries(rest).flatMap(([k, v]) => (typeof v === "string" ? [[k, v.slice(0, 140)]] : [])));
   const l = layoutOf(screen);
-  const initial = typeof amend === "string" ? await amendDoc(screen, amend) : typeof duplicate === "string" ? await duplicateDoc(screen, duplicate) : newDoc(screen, prefill);
+  const { material_request: fromRequest, ...plain } = prefill;
+  let initial = typeof amend === "string" ? await amendDoc(screen, amend) : typeof duplicate === "string" ? await duplicateDoc(screen, duplicate) : newDoc(screen, plain);
   if (!initial) notFound();
+  // Create › Issue Material / Material Transfer / Material Receipt on a request (make_stock_entry).
+  if (screen.doctype === "Stock Entry" && fromRequest && typeof amend !== "string" && typeof duplicate !== "string") {
+    const made = await stockEntryFromMaterialRequest(db, fromRequest, initial);
+    if ("error" in made) {
+      return (
+        <section className="po-card p-8 text-center text-sm text-gray-700">
+          <p className="font-medium">{String(made.error)}</p>
+          <Link href={screen.path} className="mt-3 inline-block font-medium text-brand-700 hover:underline">Back to the list</Link>
+        </section>
+      );
+    }
+    initial = made;
+  }
+  // The company's default letter head (Frappe's default Letter Head on a new document).
+  if (l.fields.some((f) => f.fieldname === "letter_head") && !initial.letter_head && initial.company) initial.letter_head = (await defaultLetterHead(db, String(initial.company))) || undefined;
   return (
     <DocEditor
       key={typeof amend === "string" ? `a${amend}` : typeof duplicate === "string" ? `d${duplicate}` : "new"}

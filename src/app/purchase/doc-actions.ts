@@ -9,6 +9,7 @@ import { revalidatePath } from "next/cache";
 import { deleteInRounds, type BulkOutcome } from "@/lib/purchase/bulk-delete";
 import { changeDocStatus, deleteDoc, saveDoc } from "@/lib/purchase/doc/doc-save";
 import { materialRequestRowDetails } from "@/lib/purchase/stock/material-request";
+import { stockEntryRowDetails } from "@/lib/purchase/stock/stock-entry";
 import { fetchLinked } from "@/lib/purchase/doc/links";
 import { DOC_SCREENS, type DocScreen } from "@/lib/purchase/doc/screens";
 import type { ActionResult } from "@/lib/purchase/orders/form-schema";
@@ -75,6 +76,7 @@ export async function rowDetailsAction(key: string, table: string, row: Record<s
   if (!g.ok) return { ok: false, error: purchaseRefusal(g) };
   const clean = (o: unknown) => Object.fromEntries(Object.entries((o ?? {}) as Record<string, unknown>).filter(([k, v]) => /^[a-z_][a-z0-9_]*$/.test(k) && !Array.isArray(v)).map(([k, v]) => [k, typeof v === "string" ? v.slice(0, 500) : v]));
   if (s.doctype === "Material Request" && table === "items") return { ok: true, value: await materialRequestRowDetails(db, clean(row), clean(parent)) };
+  if (s.doctype === "Stock Entry" && table === "items") return { ok: true, value: await stockEntryRowDetails(db, clean(row), clean(parent)) };
   return { ok: true, value: {} };
 }
 

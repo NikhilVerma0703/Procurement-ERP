@@ -71,8 +71,18 @@ export const sameSeries = (a: string, b: string) => seriesInFy(a, 2000) === seri
  * CARRY_INTO_FY only; null (start at 1) for every other year or a prefix with no year.
  */
 export function carryOverPrefix(prefix: string): string | null {
+  return carryOverPrefixes(prefix)[0] ?? null;
+}
+
+/**
+ * Every earlier year's prefix a CARRY_INTO_FY prefix may carry its count from, the latest first: the old
+ * site never switched some series at all (Stock Entry stayed "MAT-STE/24-25/" up to its last, 04485), so
+ * the count goes on from the latest earlier year that has one (owner 26-11-2026: "continue the count").
+ */
+export function carryOverPrefixes(prefix: string): string[] {
   const t = fyToken(prefix);
-  if (!t) return null;
+  if (!t) return [];
   const start = 2000 + Number(prefix.slice(t.index, t.index + 2));
-  return start === CARRY_INTO_FY ? seriesInFy(prefix, start - 1) : null;
+  if (start !== CARRY_INTO_FY) return [];
+  return Array.from({ length: 10 }, (_, i) => seriesInFy(prefix, start - 1 - i));
 }

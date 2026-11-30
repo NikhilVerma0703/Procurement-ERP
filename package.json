@@ -28,7 +28,8 @@
     "check:stock-forms": "tsx --conditions=react-server scripts/check-stock-forms.ts",
     "check:receipt-prints": "tsx --conditions=react-server scripts/check-receipt-prints.ts",
     "check:po-prints": "tsx --conditions=react-server scripts/check-po-prints.ts",
-    "check:material-requests": "tsx --conditions=react-server scripts/check-material-requests.ts"
+    "check:material-requests": "tsx --conditions=react-server scripts/check-material-requests.ts",
+    "check:stock-entry": "tsx --conditions=react-server scripts/check-stock-entry.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "5.9.1",

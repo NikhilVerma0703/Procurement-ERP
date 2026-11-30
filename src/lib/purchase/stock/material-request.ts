@@ -187,7 +187,7 @@ export async function writeMaterialRequest(tx: Tx, id: string | null, legacy: Do
     ? (await tx.purchaseMaterialRequest.update({ where: { id }, data, select: { id: true } })).id
     : (await tx.purchaseMaterialRequest.create({ data: cols, select: { id: true } })).id;
   await tx.purchaseMaterialRequestItem.deleteMany({ where: { requestId: reqId } });
-  const rows = rowsOf(legacy.items) as Record<string, string | null>[];
+  const rows = (rowsOf(legacy.items) as Record<string, unknown>[]).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v === null || v === undefined ? null : String(v)])) as Record<string, string | null>);
   if (rows.length) {
     const codes = [...new Set(rows.map((r) => str(r.item_code)))];
     const whs = [...new Set(rows.map((r) => str(r.warehouse)).filter(Boolean))];

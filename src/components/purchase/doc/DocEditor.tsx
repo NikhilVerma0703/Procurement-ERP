@@ -24,7 +24,7 @@ import { ConfirmDialog } from "@/components/purchase/form/Grid";
 import { usePopover } from "@/components/purchase/ui/usePopover";
 import type { DoctypeLayout, LayoutField } from "@/lib/purchase/doc/layout";
 import { docIndicator } from "@/lib/purchase/doc/list-view";
-import { afterChange, childRowFor, effectiveLayout, fetchesFor, formRules, lookupFor, mayType, ROW_DETAIL_FIELDS, rowAfterChange } from "@/lib/purchase/doc/master-form";
+import { afterChange, childRowFor, effectiveLayout, fetchesFor, formRules, lookupFor, mayType, recompute, ROW_DETAIL_FIELDS, rowAfterChange } from "@/lib/purchase/doc/master-form";
 import type { DocScreenKey } from "@/lib/purchase/doc/screens";
 import type { ChildLayouts } from "@/lib/purchase/doc/visible";
 import { DocumentForm, type FormBinding } from "./DocumentForm";
@@ -57,6 +57,8 @@ export function DocEditor(props: {
   create?: { label: string; href: string }[];
   /** The breadcrumb's first part (the workspace). */
   module?: string;
+  /** A submitted record's View ▾ (Stock Ledger …). */
+  view?: { label: string; href: string }[];
 }) {
   const { id, doctype, layout, childLayouts } = props;
   const router = useRouter();
@@ -76,15 +78,16 @@ export function DocEditor(props: {
   const [jumping, setJumping] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const createMenu = usePopover<HTMLDivElement>();
+  const viewMenu = usePopover<HTMLDivElement>();
   const shownLayout = useMemo(() => effectiveLayout(layout, doc, isNew), [layout, doc, isNew]);
   const name = str(doc.name) || null;
 
   const update = useCallback((fn: (d: Doc) => Doc) => {
-    const next = fn(docRef.current);
+    const next = recompute(doctype, fn(docRef.current));
     docRef.current = next;
     setDoc(next);
     setDirty(true);
-  }, []);
+  }, [doctype]);
 
   /** Choosing a link fills its fetch_from / add_fetch fields from the linked record. */
   async function fetchFor(target: { table: string | null; index: number }, l: DoctypeLayout, linkField: LayoutField, value: string) {
@@ -269,6 +272,20 @@ export function DocEditor(props: {
             {props.buttons.map((b) => (
               <Link key={b.label} href={b.href} className="po-btn-secondary">{b.label}</Link>
             ))}
+            {id && docstatus === 1 && (props.view ?? []).length > 0 && (
+              <div ref={viewMenu.ref} className="relative">
+                <button type="button" className="po-btn-secondary" aria-haspopup="menu" aria-expanded={viewMenu.open} onClick={() => viewMenu.setOpen(!viewMenu.open)}>
+                  View <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                </button>
+                {viewMenu.open && (
+                  <div className="absolute right-0 top-full z-20 mt-1 w-48 rounded-lg border border-gray-200 bg-white py-1 shadow-lg" role="menu">
+                    {props.view!.map((v) => (
+                      <Link key={v.label} role="menuitem" href={v.href} className="block px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" onClick={() => viewMenu.setOpen(false)}>{v.label}</Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {statusButtons.map((b) => (
               <button key={b.label} type="button" className="po-btn-secondary" disabled={busy} onClick={b.run}>{b.label}</button>
             ))}
@@ -302,6 +319,7 @@ export function DocEditor(props: {
                 </button>
                 {menu.open && (
                   <div className="absolute right-0 top-full z-20 mt-1 w-48 rounded-lg border border-gray-200 bg-white py-1 shadow-lg" role="menu">
+                    {docstatus === 1 && (props.view ?? []).map((v) => <MenuItem key={v.label} onClick={() => { menu.setOpen(false); router.push(v.href); }}>{`View > ${v.label}`}</MenuItem>)}
                     {statusButtons.map((b) => <MenuItem key={b.label} onClick={() => { menu.setOpen(false); b.run(); }}>{b.label}</MenuItem>)}
                     {create.map((c) => <MenuItem key={c.label} onClick={() => { menu.setOpen(false); router.push(c.href); }}>{`Create > ${c.label}`}</MenuItem>)}
                     {props.printHref && docstatus !== 2 && <MenuItem onClick={() => { menu.setOpen(false); router.push(props.printHref!); }}>Print</MenuItem>}

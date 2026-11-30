@@ -32,6 +32,8 @@ import { typedDoc } from "./values";
 import {
   MaterialRequestError, materialRequestCancelRefusal, materialRequestStatus, updateRequestedQty, validateMaterialRequest, writeMaterialRequest,
 } from "../stock/material-request";
+import { postStockEntry, stockEntryCancelRefusal, StockEntryError, validateStockEntry, writeStockEntry } from "../stock/stock-entry";
+import { StockPostingError } from "../stock/stock-post";
 
 type Tx = Prisma.TransactionClient;
 
@@ -86,6 +88,12 @@ export function newDoc(s: DocScreen, prefill: Record<string, string> = {}): Doc 
     doc.title = "";
     const child = childLayoutsOf(s)["Material Request Item"];
     if (child) doc.items = [childRowFor(s.doctype, "items", child, doc, 1)];
+  }
+  // A new Stock Entry: one empty row; its posting time now (set again on save unless edited).
+  if (s.doctype === "Stock Entry") {
+    const child = childLayoutsOf(s)["Stock Entry Detail"];
+    if (child) doc.items = [childRowFor(s.doctype, "items", child, doc, 1)];
+    doc.posting_time = new Date(Date.now() + 330 * 60_000).toISOString().slice(11, 19);
   }
   return doc;
 }
@@ -185,6 +193,8 @@ const scrub = (s: string) => s.toLowerCase().replace(/ /g, "_").replace(/-/g, "_
 const RULES: Record<string, Rule> = {
   // material_request.py validate (stock/material-request.ts).
   "Material Request": async (tx, doc) => validateMaterialRequest(tx, doc),
+  // stock_entry.py validate (stock/stock-entry.ts); a submission also needs every incoming row's rate.
+  "Stock Entry": async (tx, doc) => validateStockEntry(tx, doc, { submitting: Number(doc.docstatus) === 1 }),
 
   // item_group.py: the parent defaults to All Item Groups; a name an item has is refused; NestedSet:
   // a group with children stays a group, one root only; old_parent follows the parent.
@@ -519,6 +529,8 @@ async function writeRecord(tx: Tx, s: DocScreen, id: string | null, name: string
     }
     case "Material Request":
       return writeMaterialRequest(tx, id, doc);
+    case "Stock Entry":
+      return writeStockEntry(tx, id, doc);
     default: {
       const data = { doctype: s.doctype, erpnextName: name, docStatus: Number(doc.docstatus ?? 0) || 0, legacy: json(doc), updatedBy: user.email };
       return id
@@ -571,6 +583,7 @@ export interface SaveDocRequest {
 /** What submitting or cancelling a document did to others (its on_submit / on_cancel). */
 async function afterDocStatus(tx: Tx, s: DocScreen, doc: Doc, who: { email: string; stamp: string }): Promise<void> {
   if (s.doctype === "Material Request") await updateRequestedQty(tx, doc, who);
+  if (s.doctype === "Stock Entry") await postStockEntry(tx, str(doc.name), doc, { ...who, now: new Date() }, Number(doc.docstatus) === 2);
 }
 
 /** Frappe's version entry for a submission or cancellation ("submitted this document"). */
@@ -630,6 +643,7 @@ export async function duplicateDoc(s: DocScreen, id: string): Promise<Doc | null
   delete doc.name;
   for (const f of l.fields) if (f.noCopy) delete doc[f.fieldname];
   if (s.doctype === "Material Request") Object.assign(doc, { status: "Draft", per_ordered: 0, per_received: 0, title: "", amended_from: "" });
+  if (s.doctype === "Stock Entry") Object.assign(doc, { amended_from: "", set_posting_time: 0 });
   const children = childLayoutsOf(s);
   for (const f of l.fields) {
     if (!isTable(f)) continue;
@@ -687,7 +701,7 @@ export async function saveDoc(user: PurchaseUser, s: DocScreen, req: SaveDocRequ
       const id = await writeRecord(tx, s, stored?.id ?? null, name, { ...kept, ...legacy }, user);
       await afterSave(tx, s, name, doc, stamp, isNew);
       if (req.submit) {
-        await afterDocStatus(tx, s, doc, { email: user.email, stamp });
+        await afterDocStatus(tx, s, { ...doc, name }, { email: user.email, stamp });
         await docStatusVersion(tx, s, name, 0, 1, now, user.email);
       }
       if (stored && TRACK_CHANGES.has(s.doctype)) {
@@ -702,6 +716,7 @@ export async function saveDoc(user: PurchaseUser, s: DocScreen, req: SaveDocRequ
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message, fieldErrors: e.fieldErrors };
     if (e instanceof MaterialRequestError) return { ok: false, error: e.message, fieldErrors: e.field ? { [e.field]: e.message } : undefined };
+    if (e instanceof StockEntryError || e instanceof StockPostingError) return { ok: false, error: e.message };
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { ok: false, error: `${s.doctype} already exists` };
     throw e;
   }
@@ -710,6 +725,7 @@ export async function saveDoc(user: PurchaseUser, s: DocScreen, req: SaveDocRequ
 /** Why a submitted document may not be cancelled (Frappe's linked-document check), or null. */
 async function cancelRefusal(tx: Tx, s: DocScreen, name: string): Promise<string | null> {
   if (s.doctype === "Material Request") return materialRequestCancelRefusal(tx, name);
+  if (s.doctype === "Stock Entry") return stockEntryCancelRefusal(tx, name);
   return null;
 }
 
@@ -758,7 +774,7 @@ export async function changeDocStatus(
         legacy[f.fieldname] = rowsOf(doc[f.fieldname]).map((r) => ({ ...(child ? legacyRow(child, r) : r), docstatus: String(doc.docstatus), modified: stamp }));
       }
       await writeRecord(tx, s, st.id, st.name, legacy, user);
-      await afterDocStatus(tx, s, doc, { email: user.email, stamp });
+      await afterDocStatus(tx, s, { ...doc, name: st.name }, { email: user.email, stamp });
       if (req.action === "cancel") await docStatusVersion(tx, s, st.name, 1, 2, now, user.email);
       else {
         await tx.purchaseDocEvent.create({
@@ -773,7 +789,7 @@ export async function changeDocStatus(
     return { ok: true, value: out };
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message };
-    if (e instanceof MaterialRequestError) return { ok: false, error: e.message };
+    if (e instanceof MaterialRequestError || e instanceof StockEntryError || e instanceof StockPostingError) return { ok: false, error: e.message };
     throw e;
   }
 }
