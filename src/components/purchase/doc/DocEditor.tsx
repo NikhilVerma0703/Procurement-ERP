@@ -65,7 +65,8 @@ export function DocEditor(props: {
 }) {
   const { id, doctype, layout, childLayouts } = props;
   const router = useRouter();
-  const [doc, setDoc] = useState<Doc>(props.initial);
+  // The totals the form keeps live, worked out for the document as it opens too.
+  const [doc, setDoc] = useState<Doc>(() => recompute(props.doctype, props.initial));
   const docRef = useRef(doc);
   const [dirty, setDirty] = useState(!id);
   const [errors, setErrors] = useState<Record<string, string>>({});

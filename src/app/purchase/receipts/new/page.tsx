@@ -8,7 +8,7 @@ import { engineMasters } from "@/lib/purchase/orders/save";
 import { PURCHASE_PATHS } from "@/lib/purchase/routes";
 import { db } from "@/lib/purchase/server/db";
 import { purchasePageGate } from "@/lib/purchase/server/page";
-import { blankReceipt, receiptFromGateEntry, receiptFromOrder } from "@/lib/purchase/stock/receipt-map";
+import { blankReceipt, receiptFromGateEntry, receiptFromOrder, receiptReturnDoc } from "@/lib/purchase/stock/receipt-map";
 import { RECEIPT_CHILDREN } from "@/lib/purchase/stock/receipt-meta";
 
 // A new Purchase Receipt (Phase II, owner 21-11-2026): blank (the list's Add Purchase Receipt), made
@@ -24,13 +24,15 @@ export default async function NewPurchaseReceiptPage({ searchParams }: { searchP
   const sp = await searchParams;
   const fromOrder = typeof sp.purchase_order === "string" ? sp.purchase_order : null;
   const fromGate = typeof sp.gate_entry === "string" ? sp.gate_entry : null;
-  const made = fromGate ? await receiptFromGateEntry(fromGate) : fromOrder ? await receiptFromOrder(fromOrder) : null;
+  // Create › Purchase Return on a submitted receipt (?return_against=<receipt id>; 30-11-2026).
+  const fromReceipt = typeof sp.return_against === "string" ? sp.return_against : null;
+  const made = fromReceipt ? await receiptReturnDoc(fromReceipt) : fromGate ? await receiptFromGateEntry(fromGate) : fromOrder ? await receiptFromOrder(fromOrder) : null;
   const initial = made?.ok ? made.doc : await blankReceipt();
   const company = await db.purchaseCompany.findFirst({ where: { code: String(initial.company ?? "") }, select: { defaultCurrency: true } });
   const companyCurrency = company?.defaultCurrency ?? "INR";
   return (
     <>
-      <PageHeader crumbs={["Stock", "Purchase Receipt", "New"]} title="New Purchase Receipt" />
+      <PageHeader crumbs={["Stock", "Purchase Receipt", "New"]} title={fromReceipt && made?.ok ? "New Purchase Receipt (Return)" : "New Purchase Receipt"} />
       {made && !made.ok && (
         <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-800">
           {made.error} <Link href={PURCHASE_PATHS.receipts} className="underline">Back to the list</Link>

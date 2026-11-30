@@ -40,6 +40,7 @@ import type { PurchaseUser } from "../server/current-user";
 import { db } from "../server/db";
 import { computeReceipt, num, receiptValuation, rowsOf, type DocRow } from "./receipt-doc";
 import { applyReceiptCancellation, applyReceiptSubmission } from "./receipt-submit";
+import { returnedOfRows } from "./receipt-map";
 import { StockPostingError } from "./stock-post";
 import { DEFAULT_RECEIPT_SERIES, RECEIPT, RECEIPT_CHILDREN, RECEIPT_TABLES, seriesKey } from "./receipt-meta";
 
@@ -168,6 +169,10 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
       }
       doc.supplier_name = supplier!.supplierName;
       doc.title = supplier!.supplierName;
+      // A return (Create › Purchase Return, 30-11-2026) gives stock back: its quantities are negative.
+      const isReturn = num(doc.is_return) === 1;
+      if (!isReturn) doc.return_against = "";
+      else doc.gate_entry = "";
 
       // --- rows ------------------------------------------------------------------------------------
       const items = rowsOf(doc.items);
@@ -208,7 +213,10 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
         }
         if (!num(row.conversion_factor)) refuse(`Row #${i + 1}: UOM Conversion factor is required`, key("conversion_factor"));
         for (const f of ["received_qty", "qty", "rejected_qty"] as const) {
-          if (num(row[f]) < 0) refuse(`Row #${i + 1}: ${f === "qty" ? "Accepted Quantity" : f === "rejected_qty" ? "Rejected Quantity" : "Received Quantity"} can not be negative for item ${code}`, key(f));
+          const label = f === "qty" ? "Accepted Quantity" : f === "rejected_qty" ? "Rejected Quantity" : "Received Quantity";
+          // validate_quantity: "… must be negative in return document".
+          if (isReturn && num(row[f]) > 0) refuse(`${label} must be negative in return document`, key(f));
+          if (!isReturn && num(row[f]) < 0) refuse(`Row #${i + 1}: ${label} can not be negative for item ${code}`, key(f));
         }
         if (!num(row.received_qty) && (num(row.qty) || num(row.rejected_qty))) row.received_qty = flt(num(row.qty) + num(row.rejected_qty), fp);
         if (flt(num(row.qty) + num(row.rejected_qty), fp) !== flt(num(row.received_qty), fp)) {
@@ -240,6 +248,39 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
         if (!str(row.name)) row.name = newRowName();
         return row;
       });
+      // validate_return: against a submitted receipt of the same supplier and company, posted after it, each
+      // row back to the receipt row it returns and never more than is left of it.
+      if (isReturn) {
+        const ref = await tx.purchaseReceipt.findUnique({
+          where: { number: str(doc.return_against) },
+          select: { number: true, docStatus: true, supplierCode: true, companyCode: true, postingDate: true, postingTime: true, conversionRate: true, legacy: true, items: { select: { legacy: true } } },
+        });
+        if (!ref) refuse(`Invalid Return Against Purchase Receipt: ${str(doc.return_against) || "(empty)"}`, "return_against");
+        if (ref!.docStatus !== "SUBMITTED" || ref!.supplierCode !== doc.supplier || ref!.companyCode !== doc.company || String((ref!.legacy as Record<string, unknown>)?.is_return ?? "0") === "1") {
+          refuse(`Purchase Receipt ${ref!.number} must be a submitted receipt of Supplier ${String(doc.supplier)}`, "return_against");
+        }
+        const refAt = `${ref!.postingDate.toISOString().slice(0, 10)} ${ref!.postingTime}`;
+        if (`${str(doc.posting_date)} ${str(doc.posting_time) || "00:00:00"}` < refAt) refuse(`Posting timestamp must be after ${refAt.slice(8, 10)}-${refAt.slice(5, 7)}-${refAt.slice(0, 4)} ${refAt.slice(11, 19)}`, "posting_date");
+        if (Number(ref!.conversionRate) !== num(doc.conversion_rate)) refuse(`Exchange Rate must be same as Purchase Receipt ${ref!.number} (${Number(ref!.conversionRate)})`, "conversion_rate");
+        const source = new Map(ref!.items.map((x) => { const l = (x.legacy ?? {}) as Record<string, unknown>; return [str(l.name), l]; }));
+        const done = await returnedOfRows(tx, ref!.number);
+        let any = false;
+        rowsOf(doc.items).forEach((r, i) => {
+          const s = source.get(str(r.purchase_receipt_item));
+          if (!s || str(s.item_code) !== str(r.item_code)) refuse(`Row # ${i + 1}: Returned Item ${str(r.item_code)} does not exist in Purchase Receipt ${ref!.number}`, `items.${i}.item_code`);
+          const d = done.get(str(r.purchase_receipt_item)) ?? { qty: 0, receivedQty: 0, rejectedQty: 0, stockQty: 0 };
+          const cf = num(r.conversion_factor) || 1;
+          for (const [f, already] of [["received_qty", d.receivedQty], ["rejected_qty", d.rejectedQty]] as const) {
+            const refQty = num(s![f]) * (num(s!.conversion_factor) || 1);
+            if (!refQty) continue;
+            const left = flt(refQty - already * (num(s!.conversion_factor) || 1), fp);
+            if (already * (num(s!.conversion_factor) || 1) >= refQty && num(r[f])) refuse(`Item ${str(r.item_code)} has already been returned`, `items.${i}.${f}`);
+            if (Math.abs(flt(num(r[f]) * cf, fp)) > left) refuse(`Row # ${i + 1}: Cannot return more than ${left} for Item ${str(r.item_code)}`, `items.${i}.${f}`);
+          }
+          if (num(r.qty) < 0 || num(r.received_qty) < 0) any = true;
+        });
+        if (!any) refuse("Atleast one item should be entered with negative quantity in return document", "items");
+      }
       for (const f of ["set_warehouse", "rejected_warehouse"] as const) {
         const rowField = f === "set_warehouse" ? "warehouse" : "rejected_warehouse";
         const values = new Set(rowsOf(doc.items).map((r) => str(r[rowField])));
@@ -281,7 +322,8 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
           if (item.hasSerialNo) refuse(`Serial Nos Required for Serialized Item ${item.code}`, `items.${i}.serial_no`);
         });
         computed.docstatus = 1;
-        computed.status = num(computed.grand_total) ? "To Bill" : "Completed";
+        // A return's status is "Return" (status_updater: is_return and nothing billed).
+        computed.status = isReturn ? "Return" : num(computed.grand_total) ? "To Bill" : "Completed";
       }
 
       // --- write -------------------------------------------------------------------------------------
@@ -362,6 +404,9 @@ export async function cancelReceipt(user: PurchaseUser, req: { id: string; modif
       const number = String(stored.doc.name);
       const lcv = await tx.purchaseLandedCostReceipt.findFirst({ where: { receiptDocument: number, voucher: { docStatus: "SUBMITTED" } }, select: { voucher: { select: { number: true } } } });
       if (lcv) throw new UserError(`Cannot cancel because submitted Landed Cost Voucher ${lcv.voucher.number} is linked with Purchase Receipt ${number}`);
+      // A submitted return against it holds it too (Frappe's linked-document check).
+      const [ret] = await tx.$queryRaw<{ number: string }[]>`SELECT number FROM purchase_receipts WHERE doc_status = 'Submitted' AND legacy->>'is_return' = '1' AND legacy->>'return_against' = ${number} LIMIT 1`;
+      if (ret) throw new UserError(`Cannot cancel because submitted Purchase Receipt ${ret.number} is linked with Purchase Receipt ${number}`);
       const now = new Date();
       const stamp = siteDateTime(now);
       const r = await tx.purchaseReceipt.findUniqueOrThrow({ where: { id: req.id }, select: { legacy: true } });

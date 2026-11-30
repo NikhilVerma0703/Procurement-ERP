@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { ChevronLeft, ChevronRight, Printer } from "lucide-react";
 import { OrderFooter } from "@/components/purchase/activity/OrderFooter";
 import { RecordSidebarServer, WithFormSidebar } from "@/components/purchase/collab/RecordSidebarServer";
+import { ReceiptMenus } from "@/components/purchase/stock/ReceiptMenus";
+import { purchaseCan } from "@/lib/purchase/access";
 import { RECEIPT_SCREEN } from "@/lib/purchase/doc/screens";
 import { Connections } from "@/components/purchase/doc/Connections";
 import { loadDocActivity } from "@/lib/purchase/doc/activity";
@@ -111,7 +113,18 @@ export default async function PurchaseReceiptPage({ params }: { params: Promise<
         actions={
           <>
             {receipt.docStatus === "SUBMITTED" && (
-              <Link href={ledgerHref} className="po-btn-secondary" title="View › Stock Ledger">View › Stock Ledger</Link>
+              <ReceiptMenus
+                id={receipt.id}
+                status={receipt.status}
+                modified={String(doc.modified ?? "")}
+                ledgerHref={ledgerHref}
+                stockEntryHref={`${PURCHASE_PATHS.stockEntries}/new?purchase_receipt=${encodeURIComponent(receipt.id)}`}
+                returnHref={doc.is_return || Number(doc.per_returned ?? 0) >= 100 ? null : `${PURCHASE_PATHS.receipts}/new?return_against=${encodeURIComponent(receipt.id)}`}
+                printHref={receiptPrintPath(receipt.id)}
+                newHref={`${PURCHASE_PATHS.receipts}/new`}
+                canWrite={purchaseCan(gate.user, "stock")}
+                doc={doc}
+              />
             )}
             {navigation}
             {receipt.docStatus === "SUBMITTED" && <ReceiptCancelButton id={receipt.id} number={receipt.number} modified={String(doc.modified ?? "")} />}

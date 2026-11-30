@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/purchase/layout/PageHeader";
 import { purchaseCan } from "@/lib/purchase/access";
 import { loadDocActivity } from "@/lib/purchase/doc/activity";
 import { amendDoc, duplicateDoc, newDoc } from "@/lib/purchase/doc/doc-save";
-import { defaultLetterHead, stockEntryFromMaterialRequest } from "@/lib/purchase/stock/stock-entry";
+import { defaultLetterHead, stockEntryFromMaterialRequest, stockEntryFromReceipt } from "@/lib/purchase/stock/stock-entry";
 import { db } from "@/lib/purchase/server/db";
 import type { DoctypeLayout, LayoutField } from "@/lib/purchase/doc/layout";
 import { linkHrefs } from "@/lib/purchase/doc/link-hrefs";
@@ -317,12 +317,13 @@ export async function DocNewPage({ screen, searchParams }: { screen: DocScreen; 
   const { amend, duplicate, ...rest } = searchParams;
   const prefill = Object.fromEntries(Object.entries(rest).flatMap(([k, v]) => (typeof v === "string" ? [[k, v.slice(0, 140)]] : [])));
   const l = layoutOf(screen);
-  const { material_request: fromRequest, ...plain } = prefill;
+  const { material_request: fromRequest, purchase_receipt: fromReceipt, ...plain } = prefill;
   let initial = typeof amend === "string" ? await amendDoc(screen, amend) : typeof duplicate === "string" ? await duplicateDoc(screen, duplicate) : newDoc(screen, plain);
   if (!initial) notFound();
   // Create › Issue Material / Material Transfer / Material Receipt on a request (make_stock_entry).
-  if (screen.doctype === "Stock Entry" && fromRequest && typeof amend !== "string" && typeof duplicate !== "string") {
-    const made = await stockEntryFromMaterialRequest(db, fromRequest, initial);
+  // …and Create › Make Stock Entry on a receipt (purchase_receipt.py make_stock_entry).
+  if (screen.doctype === "Stock Entry" && (fromRequest || fromReceipt) && typeof amend !== "string" && typeof duplicate !== "string") {
+    const made = fromReceipt ? await stockEntryFromReceipt(db, fromReceipt, initial) : await stockEntryFromMaterialRequest(db, fromRequest!, initial);
     if ("error" in made) {
       return (
         <section className="po-card p-8 text-center text-sm text-gray-700">

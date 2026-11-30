@@ -37,16 +37,20 @@ export async function refreshOrdersReceived(tx: Tx, orderNumbers: string[], who:
       where: { number },
       select: {
         id: true, docStatus: true, status: true, perBilled: true, legacy: true,
-        items: { select: { id: true, erpnextName: true, itemCode: true, qty: true, receivedQty: true, legacy: true, warehouse: { select: { code: true } } } },
+        items: { select: { id: true, erpnextName: true, itemCode: true, qty: true, receivedQty: true, returnedQty: true, legacy: true, warehouse: { select: { code: true } } } },
       },
     });
     if (!o || o.docStatus !== "SUBMITTED") continue;
-    const sums = await tx.$queryRaw<{ poi: string; recv: string }[]>`
-      SELECT ri.order_item_name AS poi, SUM(ri.received_qty)::text AS recv
+    // Received Qty: every submitted receipt's received quantity, a return's negative (status_updater's
+    // source_field received_qty, all receipts); Returned Qty: what the returns took back (-1 * qty).
+    const sums = await tx.$queryRaw<{ poi: string; recv: string; ret: string }[]>`
+      SELECT ri.order_item_name AS poi, SUM(ri.received_qty)::text AS recv,
+             COALESCE(SUM(CASE WHEN r.legacy->>'is_return' = '1' THEN -ri.qty END), 0)::text AS ret
       FROM purchase_receipt_items ri JOIN purchase_receipts r ON r.id = ri.receipt_id
-      WHERE r.doc_status = 'Submitted' AND COALESCE(r.legacy->>'is_return', '0') IN ('0', '') AND ri.order_number = ${number}
+      WHERE r.doc_status = 'Submitted' AND ri.order_number = ${number}
       GROUP BY 1`;
     const received = new Map(sums.map((s) => [s.poi, s.recv]));
+    const returned = new Map(sums.map((s) => [s.poi, s.ret]));
     let num_ = 0;
     let den = 0;
     for (const it of o.items) {
@@ -55,6 +59,13 @@ export async function refreshOrdersReceived(tx: Tx, orderNumbers: string[], who:
       const r = Number(recv);
       num_ += Math.abs(qty) > Math.abs(r) ? Math.abs(r) : Math.abs(qty);
       den += Math.abs(qty);
+      const ret = Number(returned.get(it.erpnextName ?? it.id) ?? "0");
+      if (Math.abs(ret - Number(it.returnedQty)) > 1e-9) {
+        await tx.purchaseOrderItem.update({
+          where: { id: it.id },
+          data: { returnedQty: dbDecimal(ret), legacy: { ...((it.legacy ?? {}) as Record<string, unknown>), returned_qty: dbDecimal(ret), modified: who.stamp } as Prisma.InputJsonObject },
+        });
+      }
       if (Math.abs(r - Number(it.receivedQty)) > 1e-9) {
         await tx.purchaseOrderItem.update({
           where: { id: it.id },
@@ -123,12 +134,67 @@ async function lastPurchaseRates(tx: Tx, doc: Doc, isSubmit: boolean) {
   }
 }
 
+/**
+ * A return against a receipt (30-11-2026): each of the original's rows has a Returned Qty (in stock units, what
+ * the submitted returns took back), the original its % Returned (each row counted up to its received stock
+ * quantity) and, once all is returned, the status Return Issued (a closed receipt stays Closed).
+ */
+async function refreshReturnedOf(tx: Tx, receiptNumber: string, who: { email: string; stamp: string }) {
+  const r = await tx.purchaseReceipt.findUnique({ where: { number: receiptNumber }, select: { id: true, status: true, legacy: true, items: { select: { id: true, legacy: true } } } });
+  if (!r) return;
+  const sums = await tx.$queryRaw<{ src: string; ret: number }[]>`
+    SELECT i.legacy->>'purchase_receipt_item' AS src, -SUM(i.received_qty * i.conversion_factor)::float8 AS ret
+    FROM purchase_receipt_items i JOIN purchase_receipts x ON x.id = i.receipt_id
+    WHERE x.doc_status = 'Submitted' AND x.legacy->>'is_return' = '1' AND x.legacy->>'return_against' = ${receiptNumber}
+    GROUP BY 1`;
+  const ret = new Map(sums.map((s) => [s.src, s.ret]));
+  let done = 0;
+  let total = 0;
+  for (const it of r.items) {
+    const l = (it.legacy ?? {}) as Record<string, unknown>;
+    const received = num(l.received_qty) * (num(l.conversion_factor) || 1);
+    const back = flt(ret.get(str(l.name)) ?? 0, 9);
+    done += Math.min(Math.abs(back), Math.abs(received));
+    total += Math.abs(received);
+    await tx.purchaseReceiptItem.update({ where: { id: it.id }, data: { legacy: { ...l, returned_qty: dbDecimal(back), modified: who.stamp } as Prisma.InputJsonObject } });
+  }
+  const perReturned = total ? flt((done / total) * 100, 9) : 0;
+  const head = (r.legacy ?? {}) as Record<string, unknown>;
+  const status = r.status === "Closed" ? "Closed" : flt(num(head.per_billed), 2) === 100 ? "Completed" : flt(perReturned, 2) === 100 ? "Return Issued" : "To Bill";
+  await tx.purchaseReceipt.update({
+    where: { id: r.id },
+    data: { status, legacy: { ...head, per_returned: dbDecimal(perReturned), status, modified: who.stamp, modified_by: who.email } as Prisma.InputJsonObject },
+  });
+}
+
+/** A return's ledger entries go out at the rate the original receipt brought them in (get_rate_for_return). */
+async function returnEntries(tx: Tx, doc: Doc, isStock: (itemCode: string) => boolean) {
+  const entries = receiptStockEntries(doc, isStock);
+  const source = new Map(rowsOf(doc.items).map((r) => [str(r.name), str(r.purchase_receipt_item)]));
+  for (const e of entries) {
+    const [orig] = await tx.$queryRaw<{ rate: number }[]>`
+      SELECT incoming_rate::float8 AS rate FROM purchase_stock_ledger_entries
+      WHERE voucher_type = 'Purchase Receipt' AND voucher_no = ${str(doc.return_against)} AND item_code = ${e.itemCode}
+        AND warehouse_code = ${e.warehouse} AND voucher_detail_no = ${source.get(e.voucherDetailNo ?? "") ?? ""} AND NOT is_cancelled
+      LIMIT 1`;
+    e.outgoingRate = orig?.rate ?? 0;
+    e.incomingRate = 0;
+  }
+  return entries;
+}
+
 /** Everything a receipt's submission does outside it (the receipt is already stored as submitted). */
 export async function applyReceiptSubmission(tx: Tx, doc: Doc, isStock: (itemCode: string) => boolean, who: { email: string; now: Date; stamp: string }) {
+  const isReturn = num(doc.is_return) === 1;
   const orders = rowsOf(doc.items).map((r) => str(r.purchase_order));
   const poBins = await refreshOrdersReceived(tx, orders, who);
-  await postEntries(tx, receiptStockEntries(doc, isStock), { email: who.email, now: who.now });
+  await postEntries(tx, isReturn ? await returnEntries(tx, doc, isStock) : receiptStockEntries(doc, isStock), { email: who.email, now: who.now });
   for (const b of poBins) await refreshBin(tx, b.itemCode, b.warehouse, who);
+  if (isReturn) {
+    // A return links no gate entry, and does not set the item's last purchase rate (on_submit: not is_return).
+    await refreshReturnedOf(tx, str(doc.return_against), who);
+    return;
+  }
   await linkGateEntry(tx, str(doc.gate_entry), { number: str(doc.name), postingDate: str(doc.posting_date) }, null, who);
   await lastPurchaseRates(tx, doc, true);
 }
@@ -138,6 +204,10 @@ export async function applyReceiptCancellation(tx: Tx, doc: Doc, who: { email: s
   await cancelEntries(tx, "Purchase Receipt", str(doc.name), { email: who.email, now: who.now });
   const poBins = await refreshOrdersReceived(tx, rowsOf(doc.items).map((r) => str(r.purchase_order)), who);
   for (const b of poBins) await refreshBin(tx, b.itemCode, b.warehouse, who);
+  if (num(doc.is_return) === 1) {
+    await refreshReturnedOf(tx, str(doc.return_against), who);
+    return;
+  }
   await linkGateEntry(tx, str(doc.gate_entry), null, str(doc.name), who);
   await lastPurchaseRates(tx, doc, false);
 }

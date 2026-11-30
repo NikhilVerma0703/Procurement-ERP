@@ -222,3 +222,71 @@ export async function receiptFromOrder(orderId: string): Promise<{ ok: true; doc
   const { doc: computed } = computeReceipt(doc, await engineMasters(company?.defaultCurrency ?? "INR"));
   return { ok: true, doc: computed };
 }
+
+/** What has already been returned of each row of a receipt (the submitted returns against it), by row name. */
+export async function returnedOfRows(db_: Pick<typeof db, "$queryRaw">, receiptNumber: string): Promise<Map<string, { qty: number; receivedQty: number; rejectedQty: number; stockQty: number }>> {
+  const rows = await db_.$queryRaw<{ src: string; qty: number; recv: number; rej: number; stock: number }[]>`
+    SELECT i.legacy->>'purchase_receipt_item' AS src, -SUM(i.qty)::float8 AS qty, -SUM(i.received_qty)::float8 AS recv,
+           -SUM(i.rejected_qty)::float8 AS rej, -SUM(i.stock_qty)::float8 AS stock
+    FROM purchase_receipt_items i JOIN purchase_receipts r ON r.id = i.receipt_id
+    WHERE r.doc_status = 'Submitted' AND r.legacy->>'is_return' = '1' AND r.legacy->>'return_against' = ${receiptNumber}
+    GROUP BY 1`;
+  return new Map(rows.map((r) => [r.src, { qty: r.qty, receivedQty: r.recv, rejectedQty: r.rej, stockQty: r.stock }]));
+}
+
+/**
+ * Create › Purchase Return on a submitted receipt (controllers/sales_and_purchase_return.py make_return_doc,
+ * owner 30-11-2026): a new receipt marked Is Return against it — the same supplier, company, prices and
+ * taxes, posted now — each row's quantities negative, less what earlier returns took back; a row remembers
+ * the receipt row it returns (Purchase Receipt Item) and its PO line. An "Actual" tax and the discount are
+ * negated; Set Accepted Warehouse is left empty; the gate entry is not carried over.
+ */
+export async function receiptReturnDoc(id: string): Promise<{ ok: true; doc: Doc } | { ok: false; error: string }> {
+  const r = await db.purchaseReceipt.findUnique({
+    where: { id },
+    select: { number: true, docStatus: true, status: true, legacy: true, items: { orderBy: { idx: "asc" }, select: { legacy: true } }, taxes: { orderBy: { idx: "asc" }, select: { legacy: true } } },
+  });
+  if (!r) return { ok: false, error: "This Purchase Receipt no longer exists." };
+  if (r.docStatus !== "SUBMITTED") return { ok: false, error: `Purchase Receipt ${r.number} is not submitted` };
+  const head = legacyOf(r.legacy);
+  if (String(head.is_return ?? "0") === "1") return { ok: false, error: `Purchase Receipt ${r.number} is itself a return` };
+  const returned = await returnedOfRows(db, r.number);
+  const fp = SITE_PRECISION.float;
+  const items: Doc[] = [];
+  for (const x of r.items) {
+    const s = legacyOf(x.legacy);
+    const done = returned.get(String(s.name)) ?? { qty: 0, receivedQty: 0, rejectedQty: 0, stockQty: 0 };
+    const qty = -flt(n(s.qty) - done.qty, fp);
+    const rejected = -flt(n(s.rejected_qty) - done.rejectedQty, fp);
+    if (!qty && !rejected) continue;
+    const row: Doc = { ...s, __islocal: 1, name: newRowName(), idx: items.length + 1, docstatus: 0 };
+    for (const k of ["parent", "parentfield", "parenttype", "creation", "modified", "owner", "modified_by", "returned_qty", "billed_amt", "quality_inspection"]) delete row[k];
+    Object.assign(row, {
+      qty, rejected_qty: rejected, received_qty: -flt(n(s.received_qty) - done.receivedQty, fp), stock_qty: -flt(n(s.stock_qty) - done.stockQty, fp),
+      received_stock_qty: -flt((n(s.received_qty) - done.receivedQty) * (n(s.conversion_factor) || 1), fp),
+      purchase_order: s.purchase_order ?? "", purchase_order_item: s.purchase_order_item ?? "", rejected_warehouse: s.rejected_warehouse ?? "",
+      purchase_receipt_item: s.name,
+    });
+    for (const k of Object.keys(row)) if (typeof row[k] === "string" && /^-?\d+(\.\d+)?$/.test(row[k] as string) && !["name", "item_code", "gst_hsn_code"].includes(k)) row[k] = Number(row[k]);
+    items.push(row);
+  }
+  if (!items.length) return { ok: false, error: `Every item of ${r.number} has already been returned` };
+  const taxes = r.taxes.map((t, i) => {
+    const s = legacyOf(t.legacy);
+    const row: Doc = { ...s, __islocal: 1, name: newRowName(), idx: i + 1, docstatus: 0 };
+    for (const k of ["parent", "parentfield", "parenttype", "creation", "modified", "owner", "modified_by"]) delete row[k];
+    for (const k of Object.keys(row)) if (typeof row[k] === "string" && /^-?\d+(\.\d+)?$/.test(row[k] as string)) row[k] = Number(row[k]);
+    if (row.charge_type === "Actual") row.tax_amount = -Number(row.tax_amount ?? 0);
+    return row;
+  });
+  const doc: Doc = { ...head, __islocal: 1 };
+  for (const k of ["name", "creation", "modified", "owner", "modified_by", "docstatus", "status", "per_billed", "per_returned", "amended_from", "gate_entry", "set_warehouse", "posting_time"]) delete doc[k];
+  for (const k of Object.keys(doc)) if (typeof doc[k] === "string" && /^-?\d+(\.\d+)?$/.test(doc[k] as string) && !["naming_series", "bill_no", "supplier_delivery_note"].includes(k)) doc[k] = Number(doc[k]);
+  Object.assign(doc, {
+    is_return: 1, return_against: r.number, posting_date: siteToday(), set_posting_time: 0, docstatus: 0, status: "Draft",
+    naming_series: seriesForDate(String(head.naming_series || DEFAULT_RECEIPT_SERIES), siteToday()),
+    discount_amount: -n(head.discount_amount), items, taxes, services_items: [],
+  });
+  const company = await db.purchaseCompany.findUnique({ where: { code: String(head.company ?? "") }, select: { defaultCurrency: true } });
+  return { ok: true, doc: computeReceipt(doc, await engineMasters(company?.defaultCurrency ?? "INR")).doc };
+}

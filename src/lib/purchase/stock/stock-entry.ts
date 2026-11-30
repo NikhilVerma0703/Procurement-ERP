@@ -316,3 +316,40 @@ export async function stockEntryFromMaterialRequest(db: Db, name: string, base: 
   doc.items = rows;
   return doc;
 }
+
+/**
+ * Create › Make Stock Entry on a submitted receipt (purchase_receipt.py make_stock_entry): a Material Transfer
+ * of the receipt's rows out of the warehouses they came into (each row's Source Warehouse), its target left
+ * for the user; each row remembers the receipt (Reference Purchase Receipt).
+ */
+export async function stockEntryFromReceipt(db: Db, id: string, base: Doc): Promise<Doc | { error: string }> {
+  const r = await db.purchaseReceipt.findUnique({
+    where: { id },
+    select: { number: true, docStatus: true, status: true, companyCode: true, items: { orderBy: { idx: "asc" } } },
+  });
+  if (!r) return { error: "Purchase Receipt not found" };
+  if (r.docStatus !== "SUBMITTED") return { error: `Purchase Receipt ${r.number} must be submitted` };
+  if (r.status === "Closed") return { error: `Purchase Receipt ${r.number} is Closed` };
+  const doc: Doc = { ...base, stock_entry_type: "Material Transfer", purpose: "Material Transfer", company: r.companyCode };
+  const rows: Doc[] = [];
+  for (const i of r.items) {
+    if (!(Number(i.qty) > 0)) continue;
+    const row: Doc = {
+      __islocal: 1, name: Math.random().toString(36).slice(2, 12), idx: rows.length + 1, docstatus: 0,
+      item_code: i.itemCode, item_name: i.itemName ?? "", description: i.description ?? "", item_group: i.itemGroup ?? "",
+      qty: Number(i.qty), uom: i.uom, stock_uom: i.stockUom, conversion_factor: Number(i.conversionFactor) || 1,
+      transfer_qty: Number(i.stockQty), s_warehouse: i.warehouseCode ?? "", t_warehouse: "",
+      batch_no: i.batchNo ?? "", serial_no: i.serialNo ?? "", cost_center: i.costCenter ?? "",
+      reference_purchase_receipt: r.number, basic_rate: 0,
+    };
+    const d = await stockEntryRowDetails(db, { ...row, __item: i.itemCode }, doc);
+    Object.assign(row, { actual_qty: d.actual_qty ?? 0, basic_rate: d.basic_rate ?? 0, expense_account: d.expense_account ?? "", cost_center: str(row.cost_center) || str(d.cost_center) });
+    row.basic_amount = flt(num(row.transfer_qty) * num(row.basic_rate), P);
+    row.amount = row.basic_amount;
+    row.valuation_rate = row.basic_rate;
+    rows.push(row);
+  }
+  if (!rows.length) return { error: `Purchase Receipt ${r.number} has no accepted quantity to transfer` };
+  doc.items = rows;
+  return doc;
+}
