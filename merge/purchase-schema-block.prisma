@@ -2761,3 +2761,19 @@ model PurchaseQualityInspectionReading {
   @@index([inspectionId])
   @@map("purchase_quality_inspection_readings")
 }
+
+/// A document renamed to its own date's financial year (owner, 30-11-2026; scripts/fy-rename.ts): the name the
+/// old site gave it, so the search finds it by the number on paper and the checks map names back.
+model PurchaseDocumentRename {
+  id        String   @id @default(cuid())
+  tableName String   @map("table_name")
+  recordId  String   @map("record_id")
+  oldName   String   @map("old_name")
+  newName   String   @map("new_name")
+  renamedAt DateTime @default(now()) @map("renamed_at")
+
+  @@unique([tableName, oldName])
+  @@index([oldName])
+  @@index([newName])
+  @@map("purchase_document_renames")
+}

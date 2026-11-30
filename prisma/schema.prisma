@@ -2792,6 +2792,22 @@ model PurchaseQualityInspectionReading {
   @@map("purchase_quality_inspection_readings")
 }
 
+/// A document renamed to its own date's financial year (owner, 30-11-2026; scripts/fy-rename.ts): the name the
+/// old site gave it, so the search finds it by the number on paper and the checks map names back.
+model PurchaseDocumentRename {
+  id        String   @id @default(cuid())
+  tableName String   @map("table_name")
+  recordId  String   @map("record_id")
+  oldName   String   @map("old_name")
+  newName   String   @map("new_name")
+  renamedAt DateTime @default(now()) @map("renamed_at")
+
+  @@unique([tableName, oldName])
+  @@index([oldName])
+  @@index([newName])
+  @@map("purchase_document_renames")
+}
+
 // STANDALONE ONLY: sign-in accounts of the standalone app (plan §3 "Logins in
 // standalone"). At the merge the Main ERP's users and roles take over and this
 // table is not carried across (docs/05-list-screen.md). The import never

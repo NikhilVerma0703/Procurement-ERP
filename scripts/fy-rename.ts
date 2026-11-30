@@ -154,6 +154,13 @@ async function main() {
           INSERT INTO purchase_naming_series (prefix, current) VALUES (${prefix}, ${top})
           ON CONFLICT (prefix) DO UPDATE SET current = GREATEST(purchase_naming_series.current, ${top})`;
       }
+      // Each rename remembered (the search finds a document by its old number; the checks map names back).
+      const ids = await tx.$queryRawUnsafe<{ t: string; id: string; name: string }[]>(
+        DOCS.map((d) => `SELECT '${d.table}' AS t, id, "${d.name}" AS name FROM "${d.table}" WHERE "${d.name}" IN (SELECT new FROM fy_rename)`).join(" UNION ALL "),
+      );
+      const byNew = new Map(renames.map((r) => [r.table + "|" + r.to, r.from]));
+      const rows = ids.filter((x) => byNew.has(x.t + "|" + x.name)).map((x) => ({ tableName: x.t, recordId: x.id, oldName: byNew.get(x.t + "|" + x.name)!, newName: x.name }));
+      for (let i = 0; i < rows.length; i += 1000) await tx.purchaseDocumentRename.createMany({ data: rows.slice(i, i + 1000), skipDuplicates: true });
       console.log(`${cells} linked values renamed; counters: ${[...prefixes].map(([p, n]) => `${p}${n}`).join(", ")}`);
     },
     { timeout: 1_800_000, maxWait: 60_000 },

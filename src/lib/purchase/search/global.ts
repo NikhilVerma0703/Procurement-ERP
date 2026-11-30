@@ -48,23 +48,26 @@ const QUERIES: Record<GlobalDoctype, (words: string[], q: string, start: number,
       concat_ws(' ||| ', 'Supplier : ' || s.code, 'Supplier Name : ' || o.supplier_name, 'Name : ' || o.number, it.content) AS content
     FROM purchase_orders o
     LEFT JOIN purchase_suppliers s ON s.id = o.supplier_id
+    -- The name it had before the financial-year rename (30-11-2026): the number on paper still finds it.
+    LEFT JOIN purchase_document_renames dr ON dr.table_name = 'purchase_orders' AND dr.record_id = o.id
     LEFT JOIN LATERAL (
       SELECT string_agg('Item Name : ' || i.item_name, ' ||| ' ORDER BY i.idx) AS content, string_agg(i.item_name, ' ') AS text
       FROM purchase_order_items i WHERE i.order_id = o.id) it ON TRUE
-    WHERE ${allWords(Prisma.sql`concat_ws(' ', o.number, s.code, o.supplier_name, it.text)`, words)}
-    ORDER BY (o.number ILIKE ${q}) DESC, (o.number ILIKE ${like(q)}) DESC, o.transaction_date DESC, o.number DESC
+    WHERE ${allWords(Prisma.sql`concat_ws(' ', o.number, dr.old_name, s.code, o.supplier_name, it.text)`, words)}
+    ORDER BY (o.number ILIKE ${q} OR dr.old_name ILIKE ${q}) DESC, (o.number ILIKE ${like(q)}) DESC, o.transaction_date DESC, o.number DESC
     LIMIT ${limit} OFFSET ${start}`,
 
   "Purchase Receipt": (words, q, start, limit) => db.$queryRaw<Row[]>`
     SELECT r.id, r.number AS name,
       concat_ws(' ||| ', 'Supplier : ' || r.supplier_code, 'Supplier Name : ' || r.supplier_name, 'Name : ' || r.number, it.content) AS content
     FROM purchase_receipts r
+    LEFT JOIN purchase_document_renames dr ON dr.table_name = 'purchase_receipts' AND dr.record_id = r.id
     LEFT JOIN LATERAL (
       SELECT string_agg('Item Code : ' || i.item_code || ' ||| Item Name : ' || coalesce(i.item_name, i.item_code), ' ||| ' ORDER BY i.idx) AS content,
              string_agg(i.item_code || ' ' || coalesce(i.item_name, ''), ' ') AS text
       FROM purchase_receipt_items i WHERE i.receipt_id = r.id) it ON TRUE
-    WHERE ${allWords(Prisma.sql`concat_ws(' ', r.number, r.supplier_code, r.supplier_name, it.text)`, words)}
-    ORDER BY (r.number ILIKE ${q}) DESC, (r.number ILIKE ${like(q)}) DESC, r.posting_date DESC, r.number DESC
+    WHERE ${allWords(Prisma.sql`concat_ws(' ', r.number, dr.old_name, r.supplier_code, r.supplier_name, it.text)`, words)}
+    ORDER BY (r.number ILIKE ${q} OR dr.old_name ILIKE ${q}) DESC, (r.number ILIKE ${like(q)}) DESC, r.posting_date DESC, r.number DESC
     LIMIT ${limit} OFFSET ${start}`,
 
   Supplier: (words, q, start, limit) => db.$queryRaw<Row[]>`

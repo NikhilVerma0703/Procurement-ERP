@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/purchase/layout/PageHeader";
 import { ReportFilters, type ReportFilterField } from "@/components/purchase/stock/ReportFilters";
-import { ReportTable, type ReportColumn } from "@/components/purchase/stock/ReportTable";
+import { ReportMenu, ReportTable, type ReportColumn } from "@/components/purchase/stock/ReportTable";
 import { siteToday } from "@/lib/purchase/format";
 import { db } from "@/lib/purchase/server/db";
 import { purchasePageGate } from "@/lib/purchase/server/page";
-import { defaultStockCompany, loadItemDetails, loadLedger, loadOpeningVouchers, loadPreviousEntry, voucherKey, voucherPages } from "@/lib/purchase/stock/ledger-data";
+import { defaultStockCompany, fillBalanceSerialNos, loadItemDetails, loadLedger, loadOpeningVouchers, loadPreviousEntry, voucherKey, voucherPages } from "@/lib/purchase/stock/ledger-data";
 import { masterPath } from "@/lib/purchase/routes";
 import { parseStockFilters } from "@/lib/purchase/stock/report-filters";
 import { stockLedger } from "@/lib/purchase/stock/reports";
@@ -26,7 +26,11 @@ const FIELDS: readonly ReportFilterField[] = [
   { name: "item_code", label: "Item", kind: "link", lookup: "item" },
   { name: "item_group", label: "Item Group", kind: "link", lookup: "itemGroup" },
   { name: "batch_no", label: "Batch No", kind: "data" },
+  { name: "brand", label: "Brand", kind: "data" },
   { name: "voucher_no", label: "Voucher #", kind: "data" },
+  { name: "project", label: "Project", kind: "data" },
+  { name: "include_uom", label: "Include UOM", kind: "link", lookup: "uom" },
+  { name: "valuation_field_type", label: "Valuation Field Type", kind: "select", options: ["Currency", "Float"] },
 ];
 
 const COLUMNS: readonly ReportColumn[] = [
@@ -50,20 +54,31 @@ const COLUMNS: readonly ReportColumn[] = [
   { key: "voucherNo", label: "Voucher #", kind: "text", width: 100, link: "voucher" },
   { key: "batchNo", label: "Batch", kind: "text", width: 100 },
   { key: "serialNo", label: "Serial No", kind: "text", width: 100 },
+  { key: "balanceSerialNo", label: "Balance Serial No", kind: "text", width: 100 },
+  { key: "project", label: "Project", kind: "text", width: 100 },
   { key: "company", label: "Company", kind: "text", width: 110 },
 ];
+
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?.trim().slice(0, 140) || null;
 
 /** The description as text (ERPNext stored the Item's HTML). */
 const plain = (html: string | null) => (html ? html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim() : null);
 
 export default async function StockLedgerPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await purchasePageGate("stock");
-  const f = parseStockFilters(await searchParams, siteToday(), await defaultStockCompany(db));
+  const sp = await searchParams;
+  const f = parseStockFilters(sp, siteToday(), await defaultStockCompany(db));
+  const [brand, project, includeUom] = [one(sp.brand), one(sp.project), one(sp.include_uom)];
+  const valuationFloat = one(sp.valuation_field_type) === "Float";
   let entries = await loadLedger(db, {
     company: f.company, fromDate: f.fromDate, toDate: f.toDate, itemCode: f.itemCode, itemGroup: f.itemGroup,
     warehouse: f.warehouse, batchNo: f.batchNo, voucherNo: f.voucherNo,
   });
+  // The report's Project filter (on the entry) and Brand filter (on its item: get_items).
+  if (project) entries = entries.filter((e) => e.project === project);
   const items = await loadItemDetails(db, entries.map((e) => e.itemCode));
+  if (brand) entries = entries.filter((e) => items.get(e.itemCode)?.brand === brand);
+  await fillBalanceSerialNos(db, entries);
   for (const d of items.values()) d.description = plain(d.description);
   // The "'Opening'" row: one item in one warehouse (get_opening_balance). An Opening Stock
   // reconciliation on the From Date becomes the opening row instead of a movement.
@@ -85,18 +100,38 @@ export default async function StockLedgerPage({ searchParams }: { searchParams: 
     const id = items.get(r.itemCode)?.id;
     return { ...r, itemHref: id ? masterPath("items", id) : null, voucherHref: pages.get(voucherKey(r.voucherType, r.voucherNo)) ?? null };
   });
+  // Include UOM (add_additional_uom_columns): each quantity again in that UOM, by the item's conversion factor.
+  let columns: ReportColumn[] = [...COLUMNS];
+  if (includeUom) {
+    const factors = new Map(
+      (await db.purchaseItemUomConversion.findMany({ where: { uom: includeUom, item: { code: { in: [...items.keys()] } } }, select: { conversionFactor: true, item: { select: { code: true } } } }))
+        .map((c) => [c.item.code, Number(c.conversionFactor)]),
+    );
+    for (const r of rows as unknown as Record<string, unknown>[]) {
+      const cf = factors.get(String(r.itemCode)) ?? (items.get(String(r.itemCode))?.stockUom === includeUom ? 1 : 0);
+      for (const k of ["inQty", "outQty", "qtyAfterTransaction"]) r[`${k}AltUom`] = cf ? Number(r[k] ?? 0) / cf : null;
+    }
+    columns = columns.flatMap((c) => (["inQty", "outQty", "qtyAfterTransaction"].includes(c.key) ? [c, { key: `${c.key}AltUom`, label: `${c.label} (${includeUom})`, kind: "float" as const, width: 100 }] : [c]));
+  }
+  // Valuation Field Type: the rates and values as plain numbers instead of currency.
+  if (valuationFloat) columns = columns.map((c) => (c.kind === "currency" ? { ...c, kind: "float" as const } : c));
   return (
     <>
-      <PageHeader crumbs={["Stock", "Stock Reports"]} title="Stock Ledger" />
+      <PageHeader
+        crumbs={["Stock", "Stock Reports"]}
+        title="Stock Ledger"
+        actions={<ReportMenu title="Stock Ledger" columns={columns} rows={rows as unknown as Record<string, unknown>[]} />}
+      />
       <section className="po-card">
         <ReportFilters
           fields={FIELDS}
           values={{
             company: f.company, from_date: f.fromDate, to_date: f.toDate, warehouse: f.warehouse, item_code: f.itemCode,
-            item_group: f.itemGroup, batch_no: f.batchNo, voucher_no: f.voucherNo,
+            item_group: f.itemGroup, batch_no: f.batchNo, voucher_no: f.voucherNo, brand, project, include_uom: includeUom,
+            valuation_field_type: valuationFloat ? "Float" : null,
           }}
         />
-        <ReportTable columns={COLUMNS} rows={rows as unknown as Record<string, unknown>[]} />
+        <ReportTable columns={columns} rows={rows as unknown as Record<string, unknown>[]} />
       </section>
     </>
   );

@@ -6,7 +6,10 @@
 // report had one. Long reports are shown 500 rows at a time.
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, useTransition } from "react";
+import { MoreHorizontal, RefreshCw } from "lucide-react";
+import { usePopover } from "../ui/usePopover";
 import { formatCount, formatCurrency, formatFloat } from "@/lib/purchase/format";
 
 export interface ReportColumn {
@@ -35,11 +38,63 @@ function show(c: ReportColumn, v: unknown): string {
   if (v === null || v === undefined || v === "") return "";
   if (c.kind === "float") return formatFloat(v as number);
   if (c.kind === "currency") return formatCurrency(v as number, { symbol: "₹" });
+  if (c.kind === "text") return String(v);
   if (c.kind === "datetime") {
     const s = String(v);
     return `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)} ${s.slice(11, 19)}`.trim();
   }
   return String(v);
+}
+
+/**
+ * The old query report's ↻ and ⋯ (Refresh, Print, PDF, Export): Print and PDF the browser's print of the
+ * report (its dialog also saves a PDF); Export the rows as a CSV file, the report's columns in its order.
+ * (Set Chart, Create Card, Edit, Setup Auto Email, Add Column, User Permissions and Save customised the
+ * report for the site's managers; they are not offered here.)
+ */
+export function ReportMenu({ title, columns, rows, total }: { title: string; columns: readonly ReportColumn[]; rows: readonly Record<string, unknown>[]; total?: Record<string, unknown> | null }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const menu = usePopover<HTMLDivElement>();
+  const exportCsv = () => {
+    const cell = (v: unknown) => {
+      let t = v === null || v === undefined ? "" : String(v);
+      if (/^[=+@\t\r]/.test(t)) t = `'${t}`;
+      return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const lines = [columns.map((c) => cell(c.label)), ...rows.map((r) => columns.map((c) => cell(r[c.key]))), ...(total ? [columns.map((c, i) => cell(i === 0 ? "Total" : total[c.key]))] : [])];
+    const url = URL.createObjectURL(new Blob(["\ufeff" + lines.map((l) => l.join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${title}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const item = (label: string, run: () => void) => (
+    <button key={label} type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-sm text-gray-700 hover:bg-gray-50" onClick={() => { menu.setOpen(false); run(); }}>{label}</button>
+  );
+  return (
+    <div className="flex items-center gap-1.5 print:hidden">
+      <button type="button" className="po-btn-secondary px-2" title="Refresh" aria-label="Refresh" onClick={() => start(() => router.refresh())}>
+        <RefreshCw className={`h-4 w-4 ${pending ? "animate-spin" : ""}`} aria-hidden />
+      </button>
+      <div ref={menu.ref} className="relative">
+        <button type="button" className="po-btn-secondary px-2" aria-label="Menu" aria-expanded={menu.open} onClick={() => menu.setOpen(!menu.open)}>
+          <MoreHorizontal className="h-4 w-4" aria-hidden />
+        </button>
+        {menu.open && (
+          <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+            {item("Refresh", () => start(() => router.refresh()))}
+            {item("Print", () => window.print())}
+            {item("PDF", () => window.print())}
+            {item("Export", exportCsv)}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function ReportTable({ columns, rows, total, empty = "Nothing to show" }: {

@@ -35,6 +35,10 @@ export interface LedgerEntry {
   stockValueDifference: number;
   batchNo: string | null;
   serialNo: string | null;
+  /** The entry's Project (Stock Ledger's Project column and filter). */
+  project?: string | null;
+  /** The serial numbers in the warehouse after the entry (Stock Ledger's Balance Serial No). */
+  balanceSerialNo?: string | null;
 }
 
 export interface ItemDetail {

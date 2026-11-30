@@ -59,6 +59,7 @@ export async function loadLedger(db: PrismaClient, f: LedgerFilters): Promise<Le
       item_code: string; warehouse_code: string; posting_date: string; posting_time: string; date: string | null; company_code: string;
       voucher_type: string; voucher_no: string; actual_qty: number; qty_after_transaction: number; incoming_rate: number;
       valuation_rate: number; stock_value: number; stock_value_difference: number; batch_no: string | null; serial_no: string | null;
+      project: string | null;
     }[]
   >`
     SELECT s.item_code, s.warehouse_code, to_char(s.posting_date, 'YYYY-MM-DD') AS posting_date, s.posting_time,
@@ -66,7 +67,7 @@ export async function loadLedger(db: PrismaClient, f: LedgerFilters): Promise<Le
            s.actual_qty::float8 AS actual_qty, s.qty_after_transaction::float8 AS qty_after_transaction,
            s.incoming_rate::float8 AS incoming_rate, s.valuation_rate::float8 AS valuation_rate,
            s.stock_value::float8 AS stock_value, s.stock_value_difference::float8 AS stock_value_difference,
-           s.batch_no, s.serial_no
+           s.batch_no, s.serial_no, NULLIF(s.legacy->>'project', '') AS project
     FROM purchase_stock_ledger_entries s
     JOIN purchase_items i ON i.id = s.item_id
     LEFT JOIN purchase_item_groups ig ON ig.id = i.item_group_id
@@ -77,7 +78,43 @@ export async function loadLedger(db: PrismaClient, f: LedgerFilters): Promise<Le
     date: r.date ?? `${r.posting_date} ${r.posting_time}`, company: r.company_code, voucherType: r.voucher_type, voucherNo: r.voucher_no,
     actualQty: r.actual_qty, qtyAfterTransaction: r.qty_after_transaction, incomingRate: r.incoming_rate, valuationRate: r.valuation_rate,
     stockValue: r.stock_value, stockValueDifference: r.stock_value_difference, batchNo: r.batch_no, serialNo: r.serial_no,
+    project: r.project,
   }));
+}
+
+/**
+ * Balance Serial No (stock_ledger.py update_available_serial_nos): for an entry with serial numbers, the
+ * serial numbers in its warehouse after it — the ones there before the report's first such entry (every
+ * earlier entry's numbers in, out), then each of the entry's numbers toggled in or out, as ERPNext did.
+ */
+export async function fillBalanceSerialNos(db: PrismaClient, entries: LedgerEntry[]): Promise<void> {
+  const split = (s: string | null) => (s ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
+  const held = new Map<string, string[]>();
+  for (const e of entries) {
+    if (!e.serialNo) continue;
+    const key = `${e.itemCode}\u0000${e.warehouse}`;
+    if (!held.has(key)) {
+      const before = await db.$queryRaw<{ serial_no: string | null; actual_qty: number }[]>`
+        SELECT serial_no, actual_qty::float8 AS actual_qty FROM purchase_stock_ledger_entries
+        WHERE item_code = ${e.itemCode} AND warehouse_code = ${e.warehouse} AND NOT is_cancelled AND doc_status <> 'Cancelled'
+          AND COALESCE(serial_no, '') <> '' AND posting_date_time < (${`${e.postingDate} ${e.postingTime.slice(0, 15)}`}::timestamp AT TIME ZONE 'Asia/Kolkata')
+        ORDER BY posting_date_time, created_at`;
+      const set: string[] = [];
+      for (const b of before) for (const sn of split(b.serial_no)) {
+        const i = set.indexOf(sn);
+        if (b.actual_qty > 0 && i < 0) set.push(sn);
+        if (b.actual_qty < 0 && i >= 0) set.splice(i, 1);
+      }
+      held.set(key, set);
+    }
+    const set = held.get(key)!;
+    for (const sn of split(e.serialNo)) {
+      const i = set.indexOf(sn);
+      if (i >= 0) set.splice(i, 1);
+      else set.push(sn);
+    }
+    e.balanceSerialNo = set.join("\n");
+  }
 }
 
 /** The items' names, groups, units, brands and descriptions, for the reports' columns. */

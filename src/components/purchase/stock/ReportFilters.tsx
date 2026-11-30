@@ -15,7 +15,8 @@ export type ReportFilterField =
   /** A whole number (Stock Ageing's ranges). */
   | { name: string; label: string; kind: "int"; required?: boolean }
   /** A Check: "1" when ticked. */
-  | { name: string; label: string; kind: "check" };
+  | { name: string; label: string; kind: "check" }
+  | { name: string; label: string; kind: "select"; options: readonly string[] };
 
 export function ReportFilters({ fields, values }: { fields: readonly ReportFilterField[]; values: Record<string, string | null> }) {
   const router = useRouter();
@@ -45,6 +46,15 @@ export function ReportFilters({ fields, values }: { fields: readonly ReportFilte
               aria-label={f.label}
               onChange={(e) => set(f.name, e.target.checked ? "1" : null)}
             />
+          ) : f.kind === "select" ? (
+            <select
+              className="w-full rounded-md border border-gray-200 bg-gray-50 px-2 py-1.5 text-[13px]"
+              aria-label={f.label}
+              value={values[f.name] ?? f.options[0]}
+              onChange={(e) => set(f.name, e.target.value === f.options[0] ? null : e.target.value)}
+            >
+              {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
           ) : f.kind === "int" ? (
             <DataFilter value={values[f.name]} placeholder={f.label} onCommit={(v) => set(f.name, v && /^-?\d+$/.test(v) ? v : null)} />
           ) : (
