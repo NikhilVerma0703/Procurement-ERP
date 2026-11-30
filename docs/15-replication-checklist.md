@@ -101,3 +101,18 @@ State: ☐ not compared yet · ◐ compared, differences being built · ☑ equa
   Permissions Manager, Customize, List Settings; Actions › Purchase Invoice and Advance Payment (accounting).
 * Note on the old PO print: its on-screen preview showed whole numbers as "35" (it sent the form's numbers from the
   browser); its Print, Full Page and PDF reloaded the PO and printed "35.0". This ERP prints as the old Print did.
+* 26–30-11-2026 — owner's list of 7 (Material Request, Stock Entry, Item Group, Item Price, Stock Ledger, Gate Entry items, Purchase
+  Receipt page): **Material Request** entered here (Add, Submit, Cancel, Stop / Re-open, Amend, Duplicate, Delete, Standard print equal
+  to the old site's, Create › Purchase Order / Issue Material / Material Transfer / Material Receipt; all 4,091 submitted requests
+  recompute to the stored status, % Ordered and Completed Qty). **Stock Entry** entered here for Material Issue, Receipt and
+  Transfer (FIFO rates, ledger posting and cancel checked; Manufacture / Work Order entries and batch or serial items refused, not held
+  here), View › Stock Ledger, print. **Item Group** opens as its list (Tree in List View). **Every form**: the old left sidebar (Assigned
+  To, Attachments, Tags, likes, comments), every tab Frappe showed, Save on saved masters, Print and Duplicate in ⋯, checkbox
+  descriptions. **Stock Ledger**: Balance Serial No and Project columns, Brand / Project / Include UOM / Valuation Field Type filters,
+  ↻ and ⋯ (Refresh, Print, PDF, Export) on every stock report; golden 22,646 / 22,646. **Gate Entry items**: equal to the old table
+  (columns and row fields checked on a 7-row entry); the sidebar added. **Purchase Receipt page**: sidebar, View › Stock Ledger; its
+  print view already had all 6 formats. **Financial year**: every record renamed to its own date's year (X1).
+* Still open from the old menus: Purchase Receipt's Status › Close and Create › (Purchase Return, Make Stock Entry, Purchase Invoice,
+  Retention Stock Entry, Subscription); ⋯ Email, Links, Rename, Customize; Material Request's Get Items From (Product Bundle; BOM and
+  Proforma Invoice are not held here); Stock Entry's Get Items From and Create › Material Request; the list ⋯ items Import, User
+  Permissions, Role Permissions Manager, Customize, List Settings; Actions › Edit (bulk edit) and Print on the Stock lists.
