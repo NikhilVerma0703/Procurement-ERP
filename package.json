@@ -18,6 +18,8 @@
     "db:studio": "prisma studio",
     "import:erpnext": "tsx scripts/import-erpnext.ts",
     "verify:erpnext": "tsx scripts/import-erpnext.ts --verify",
+    "import:xlsx": "tsx scripts/import-xlsx.ts",
+    "topup:xlsx": "tsx scripts/topup-xlsx.ts",
     "golden": "tsx scripts/golden-check.ts",
     "golden:stock": "tsx scripts/golden-stock.ts",
     "golden:ledger": "tsx scripts/golden-ledger.ts",

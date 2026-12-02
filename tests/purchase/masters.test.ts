@@ -126,10 +126,12 @@ describe("the Supplier screen", () => {
   const person = gstin("33ZZZPA9876C1Z");
 
   it("sets the Supplier Type from a GSTIN in the quick entry, the PAN in the full form", () => {
-    expect(supplierGstinPatch({ gstin: firm, country: "India", gst_category: "Unregistered" }, true)).toEqual({ gst_category: "Registered Regular", supplier_type: "Partnership" });
+    expect(supplierGstinPatch({ gstin: firm, country: "India", gst_category: "Unregistered" }, true)).toEqual({ gst_category: "Registered Regular", pan: "ZZZFA9876C", supplier_type: "Partnership" });
     expect(supplierGstinPatch({ gstin: company, country: "India", gst_category: null }, true)).toMatchObject({ supplier_type: "Company" });
     expect(supplierGstinPatch({ gstin: person, country: "India", gst_category: null }, true)).toMatchObject({ supplier_type: "Individual" });
-    expect(supplierGstinPatch({ gstin: person, country: "India", gst_category: null }, false)).toEqual({ gst_category: "Registered Regular", pan: "ZZZPA9876C" });
+    // party.js validate_gstin → set_party_type: the full form sets the Supplier Type from the PAN as well (30-11-2026).
+    expect(supplierGstinPatch({ gstin: person, country: "India", gst_category: null }, false)).toEqual({ gst_category: "Registered Regular", pan: "ZZZPA9876C", supplier_type: "Individual" });
+    expect(supplierGstinPatch({ gstin: company, country: "India", gst_category: null }, false)).toMatchObject({ supplier_type: "Company" });
     expect(supplierGstinPatch({ gstin: "33ZZZ", country: "India" }, true)).toBeNull();
   });
 
@@ -177,10 +179,13 @@ describe("master links and access", () => {
     }
   });
 
-  it("lets the purchase team and admins edit masters, approvers only view them", () => {
+  it("lets the purchase team, the storekeeper and admins edit masters, and no other ERP role see them", () => {
     expect(purchaseCan({ role: "PURCHASE" }, "masters")).toBe(true);
     expect(purchaseCan({ role: "ADMIN" }, "masters")).toBe(true);
-    expect(purchaseCan({ role: "APPROVER" }, "masters")).toBe(false);
-    expect(purchaseCan({ role: "APPROVER" }, "view")).toBe(true);
+    // Phase II, merged 25 Nov 2026: the ERP's store role is the storekeeper, who keeps them too.
+    expect(purchaseCan({ role: "STORE" }, "masters")).toBe(true);
+    // Merged into the Main ERP (19 Nov 2026): a Line Manager has no business here.
+    expect(purchaseCan({ role: "LINE_MANAGER" }, "masters")).toBe(false);
+    expect(purchaseCan({ role: "LINE_MANAGER" }, "view")).toBe(false);
   });
 });

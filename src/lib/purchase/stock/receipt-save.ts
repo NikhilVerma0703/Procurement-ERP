@@ -39,9 +39,10 @@ import { versionDiff } from "../orders/version";
 import type { PurchaseUser } from "../server/current-user";
 import { db } from "../server/db";
 import { computeReceipt, num, receiptValuation, rowsOf, type DocRow } from "./receipt-doc";
+import { receiptInspectionRefusal } from "./quality-inspection";
 import { applyReceiptCancellation, applyReceiptSubmission } from "./receipt-submit";
 import { returnedOfRows } from "./receipt-map";
-import { StockPostingError } from "./stock-post";
+import { lockLedger, normalPostingTime, StockPostingError } from "./stock-post";
 import { DEFAULT_RECEIPT_SERIES, RECEIPT, RECEIPT_CHILDREN, RECEIPT_TABLES, seriesKey } from "./receipt-meta";
 
 type Tx = Prisma.TransactionClient;
@@ -63,9 +64,21 @@ async function nextNumber(tx: Tx, series: string): Promise<string> {
   return nextInSeries(tx, prefix, digits);
 }
 
+/**
+ * ERP merge review, 25 Nov 2026 (C1): the receipt's row, locked until the transaction ends. A save,
+ * a submit and a cancel each take it first and check the status and "modified" on what they read
+ * after it, so two of them on one receipt run one after the other: a second Submit finds it
+ * submitted, a Save that overlapped a Submit cannot turn it back into a draft. A document's own
+ * row comes before the stock ledger's lock (stock-post.ts lockLedger).
+ */
+async function lockReceipt(tx: Tx, id: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM purchase_receipts WHERE id = ${id} FOR UPDATE`;
+}
+
 /** The receipt's own typed document from its stored rows (what the form edits). */
-export async function storedReceiptDoc(id: string): Promise<{ doc: Doc; docStatus: string; rowIds: Map<string, string> } | null> {
-  const r = await db.purchaseReceipt.findUnique({
+export async function storedReceiptDoc(id: string, client: Tx | typeof db = db): Promise<{ doc: Doc; docStatus: string; rowIds: Map<string, string> } | null> {
+  // ERP merge review, 25 Nov 2026 (C1): read through the caller's transaction when it gives one.
+  const r = await client.purchaseReceipt.findUnique({
     where: { id },
     include: {
       items: { orderBy: { idx: "asc" }, select: { id: true, legacy: true } },
@@ -119,6 +132,22 @@ interface SaveRequest {
    * stored as submitted and posted — the stock ledger, the PO, the gate entry (stock/receipt-submit.ts).
    */
   submit?: boolean;
+  /**
+   * A new receipt amending a cancelled one (its Amend; final audit, 30-11-2026): that receipt's id. The new
+   * one is named as Frappe's _get_amended_name named it ("X" → "X-1", "X-1" → "X-2") and keeps amended_from.
+   */
+  amendFrom?: string | null;
+}
+
+/** Document._get_amended_name for a cancelled receipt, refused unless it is cancelled and not amended yet. */
+async function amendedReceiptNumber(tx: Tx, fromId: string): Promise<{ number: string; from: string }> {
+  const from = await tx.purchaseReceipt.findUnique({ where: { id: fromId }, select: { number: true, docStatus: true, legacy: true } });
+  if (!from || from.docStatus !== "CANCELLED") throw new UserError("Only a cancelled Purchase Receipt can be amended.");
+  const amended = str(((from.legacy ?? {}) as Record<string, unknown>).amended_from);
+  const parts = from.number.split("-");
+  const number = amended ? `${parts.slice(0, -1).join("-")}-${(Number.parseInt(parts[parts.length - 1], 10) || 0) + 1}` : `${from.number}-1`;
+  if (await tx.purchaseReceipt.findUnique({ where: { number }, select: { id: true } })) throw new UserError(`Purchase Receipt ${number} already exists`);
+  return { number, from: from.number };
 }
 
 export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise<ActionResult<{ id: string; number: string; modified: string }>> {
@@ -127,7 +156,12 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
   if (!parsed.success) return { ok: false, error: "Please correct the highlighted fields.", fieldErrors: fieldErrorsOf(parsed.error) };
   try {
     const out = await db.$transaction(async (tx) => {
-      const stored = req.id ? await storedReceiptDoc(req.id) : null;
+      // ERP merge review, 25 Nov 2026 (C1, C2): the receipt's row first, then — for a Submit — the
+      // stock ledger's lock, before anything is read: the checks below see what the transaction
+      // before committed (the receipt, the PO's received quantities and status).
+      if (req.id) await lockReceipt(tx, req.id);
+      if (req.submit) await lockLedger(tx);
+      const stored = req.id ? await storedReceiptDoc(req.id, tx) : null;
       if (req.id && !stored) throw new UserError("This Purchase Receipt no longer exists.");
       if (stored && stored.docStatus !== "DRAFT") throw new UserError(`Cannot edit a ${stored.docStatus === "SUBMITTED" ? "submitted" : "cancelled"} Purchase Receipt; only a draft can be changed.`);
       if (req.submit && !stored) throw new UserError("Save the Purchase Receipt before submitting it.");
@@ -158,6 +192,12 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
       if (!num(doc.set_posting_time)) {
         doc.posting_date = siteToday(now);
         doc.posting_time = stamp.slice(11);
+      } else if (str(doc.posting_time)) {
+        // ERP merge review, 25 Nov 2026 (E): validate_posting_time — a typed time must be a time of
+        // day; it is kept as the ledger keeps it (10:30 → 10:30:00), so it also sorts as one.
+        const time = normalPostingTime(str(doc.posting_time));
+        if (!time) refuse("Invalid Posting Time", "posting_time");
+        doc.posting_time = time!;
       }
       if (str(doc.posting_date) > siteToday(now)) refuse("Posting Date cannot be future date", "posting_date");
 
@@ -327,14 +367,17 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
       }
 
       // --- write -------------------------------------------------------------------------------------
-      const number = stored ? String(stored.doc.name) : await nextNumber(tx, str(computed.naming_series));
+      const amend = !stored && req.amendFrom ? await amendedReceiptNumber(tx, req.amendFrom) : null;
+      if (amend) computed.amended_from = amend.from;
+      const number = stored ? String(stored.doc.name) : amend ? amend.number : await nextNumber(tx, str(computed.naming_series));
       const creation = stored ? String(stored.doc.creation ?? stamp) : stamp;
       const owner = stored ? String(stored.doc.owner ?? user.email) : user.email;
       computed.name = number;
       const header = legacyRow(layout, computed, { name: number, owner, creation, modified: stamp, modified_by: user.email, docstatus, idx: "0" });
       const gate = str(computed.gate_entry) ? await tx.purchaseGateEntry.findUnique({ where: { number: str(computed.gate_entry) }, select: { id: true } }) : null;
       const id = req.id ?? importId("pr", number);
-      const columns = receiptColumns(header, { supplierId: supplier!.id, amendedFromId: null, gateEntryId: gate?.id ?? null });
+      const amendedFromId = str(computed.amended_from) ? (await tx.purchaseReceipt.findUnique({ where: { number: str(computed.amended_from) }, select: { id: true } }))?.id ?? null : null;
+      const columns = receiptColumns(header, { supplierId: supplier!.id, amendedFromId, gateEntryId: gate?.id ?? null });
       if (stored) await tx.purchaseReceipt.update({ where: { id }, data: { ...columns, createdAt: undefined } });
       else await tx.purchaseReceipt.create({ data: { id, ...columns } });
 
@@ -365,6 +408,12 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
       if (services_.length) await tx.purchaseReceiptServiceItem.createMany({ data: services_.map((r) => ({ id: rowId("prsi", r.name!), receiptId: id, ...receiptServiceColumns(r) })) });
 
       // --- submission: the stock ledger, the PO, the gate entry, the item's last purchase rate ------------
+      // validate_inspection (final audit, 30-11-2026): an item inspected before purchase needs a submitted,
+      // accepted Quality Inspection on its row (Stock Settings on the old site: Stop, Stop).
+      if (req.submit) {
+        const inspection = await receiptInspectionRefusal(tx, computed);
+        if (inspection) throw new UserError(inspection);
+      }
       if (req.submit) await applyReceiptSubmission(tx, computed, isStock, { email: user.email, now, stamp });
 
       // --- timeline ----------------------------------------------------------------------------------
@@ -377,7 +426,7 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
         }
       }
       return { id, number, modified: stamp };
-    });
+    }, { timeout: 30_000 }); // ERP merge review, 25 Nov 2026 (C2): it may wait for another posting's lock.
     return { ok: true, value: out };
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message, fieldErrors: e.fieldErrors };
@@ -395,7 +444,11 @@ export async function saveReceipt(user: PurchaseUser, req: SaveRequest): Promise
 export async function cancelReceipt(user: PurchaseUser, req: { id: string; modified: string | null }): Promise<ActionResult<{ id: string; number: string; modified: string }>> {
   try {
     const out = await db.$transaction(async (tx) => {
-      const stored = await storedReceiptDoc(req.id);
+      // ERP merge review, 25 Nov 2026 (C1, C2): as saveReceipt — the receipt's row, then the ledger's
+      // lock, then the read the checks run on.
+      await lockReceipt(tx, req.id);
+      await lockLedger(tx);
+      const stored = await storedReceiptDoc(req.id, tx);
       if (!stored) throw new UserError("This Purchase Receipt no longer exists.");
       if (stored.docStatus !== "SUBMITTED") throw new UserError("Only a submitted Purchase Receipt can be cancelled.");
       if (req.modified && String(stored.doc.modified ?? "") !== req.modified) {
@@ -428,7 +481,7 @@ export async function cancelReceipt(user: PurchaseUser, req: { id: string; modif
         },
       });
       return { id: req.id, number, modified: stamp };
-    });
+    }, { timeout: 30_000 }); // ERP merge review, 25 Nov 2026 (C2): it may wait for another posting's lock.
     return { ok: true, value: out };
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message, fieldErrors: e.fieldErrors };

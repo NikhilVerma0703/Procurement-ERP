@@ -14,6 +14,8 @@ describe("sidebar modules", () => {
     expect(buying.groups.flatMap((g) => g.rows.map((r) => r.label))).toEqual([
       "Purchase Order", "Supplier", "Item", "Address", "Contact", "Purchase Taxes and Charges Template",
       "Payment Terms Template", "Payment Term", "Terms and Conditions",
+      // The final Buying audit (30-11-2026): the rest of the old Buying workspace.
+      "Supplier Group", "Buying Settings", "Reports & Dashboard",
     ]);
     expect(buying.groups[0].rows.map(({ href, label }) => ({ href, label }))).toEqual(PURCHASE_NAV.map(({ href, label }) => ({ href, label })));
   });
@@ -30,7 +32,7 @@ describe("sidebar modules", () => {
 
   it("names the Stock cards as the old site's Masters & Reports, in its order", () => {
     const stock = PURCHASE_MODULES.find((m) => m.key === "stock")!;
-    expect(stock.groups.map((g) => g.label)).toEqual(["Items and Pricing", "Stock Transactions", "Stock Reports"]);
+    expect(stock.groups.map((g) => g.label)).toEqual(["Workspace", "Items and Pricing", "Stock Transactions", "Settings", "Serial No and Batch", "Tools", "Key Reports", "Other Reports", "Stock Reports"]);
   });
 
   it("shows Althaf's role Buying only, and the storekeeper Buying and Stock", () => {
@@ -64,6 +66,7 @@ describe("the storekeeper's access", () => {
       expect(purchaseCan({ role: "STORE" }, action), action).toBe(purchaseCan({ role: "PURCHASE" }, action));
     }
     expect(purchaseCan({ role: "STORE" }, "approve")).toBe(false);
+    expect(purchaseCan({ role: "STORE" }, "manage")).toBe(false);
   });
 
   it("keeps the Stock module from buyers and approvers", () => {

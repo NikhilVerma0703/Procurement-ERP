@@ -6,12 +6,15 @@
 // numbers in the site's #,###.### format while not being typed, link fields
 // that search as you type (GET /api/purchase/lookup) and keep only a value
 // picked from the list, and collapsible sections.
-import { CalendarDays, ChevronDown, Loader2 } from "lucide-react";
+import { CalendarDays, ChevronDown, Loader2, Plus, Search } from "lucide-react";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { cn } from "@/lib/purchase/cn";
 import { formatNumber } from "@/lib/purchase/format";
+import { createLabel, linkCreateHref, listenLinkMessages, lookupDoctype, lookupQuery, newLinkToken, postLinkMessage, type LinkCreatedMessage } from "@/lib/purchase/link-create";
 import { PURCHASE_API_PATHS } from "@/lib/purchase/routes";
+import { LinkSelector } from "./LinkSelector";
 
 export const inputClass =
   "po-input block w-full rounded-md border border-transparent bg-[#f4f5f6] px-2.5 py-1.5 text-[13px] text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-gray-300 focus:bg-white focus:ring-2 focus:ring-gray-200 disabled:cursor-default disabled:text-gray-700";
@@ -275,6 +278,9 @@ export function ReadOnly({ value, multiline, className, align }: { value: ReactN
   );
 }
 
+/** The fewest rows a lookup answers when its own limit may have cut the list (its LIMIT, 20). */
+const LOOKUP_CUT = 20;
+
 export interface LookupRow {
   value: string;
   description?: string | null;
@@ -283,6 +289,12 @@ export interface LookupRow {
 /**
  * A Link field: type to search, pick from the list. A value typed but not picked is dropped
  * when the field is left (Frappe kept only existing records in a link).
+ *
+ * Under the results, as Frappe 14's link control had them (form/controls/link.js): "+ Create a new
+ * <DocType>" for a user who may create one where this ERP has a create page (the lookup answers
+ * `create`), and "Advanced Search" (form/link_selector.js). The create page opens in a new tab with
+ * what was typed; after its first save the new record comes back here (lib/purchase/link-create.ts)
+ * and is taken through the same pick as a click, once this field's own search lists it.
  */
 export function LinkInput({ type, value, onChange, params, disabled, error, placeholder }: {
   type: string;
@@ -298,6 +310,11 @@ export function LinkInput({ type, value, onChange, params, disabled, error, plac
   const [rows, setRows] = useState<LookupRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
+  const [canCreate, setCanCreate] = useState(false);
+  // The text the rows on screen were searched for: Enter reaches the create and search entries only
+  // once the list is the current text's (not while the first search, or a newer one, is on its way).
+  const [rowsFor, setRowsFor] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -312,11 +329,11 @@ export function LinkInput({ type, value, onChange, params, disabled, error, plac
     const t = setTimeout(async () => {
       setLoading(true);
       try {
-        const sp = new URLSearchParams({ type, q: query });
-        for (const [k, v] of Object.entries(JSON.parse(paramKey) as Record<string, string | null>)) if (v) sp.set(k, v);
-        const res = await fetch(`${PURCHASE_API_PATHS.lookup}?${sp}`, { signal: ctl.signal });
-        const body = (await res.json()) as { results?: LookupRow[] };
+        const res = await fetch(`${PURCHASE_API_PATHS.lookup}?${lookupQuery(type, query, paramKey)}`, { signal: ctl.signal });
+        const body = (await res.json()) as { results?: LookupRow[]; create?: boolean };
         setRows(body.results ?? []);
+        setCanCreate(body.create === true);
+        setRowsFor(query);
         setActive(0);
       } catch {
         /* aborted or offline: keep the last list */
@@ -382,6 +399,75 @@ export function LinkInput({ type, value, onChange, params, disabled, error, plac
     } else setOpen(false);
   }
 
+  // --- "+ Create a new …": the requests still waiting for their record, and the one listener for them.
+  const latest = useRef({ pick, type, paramKey });
+  latest.current = { pick, type, paramKey };
+  const waiting = useRef(new Set<string>());
+  const stopListening = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      stopListening.current?.();
+      stopListening.current = null;
+    },
+    [],
+  );
+
+  async function taken(m: LinkCreatedMessage) {
+    const { type: t, paramKey: pk } = latest.current;
+    try {
+      // The field keeps only what its own search lists (a new Item that is not a purchase item is not one here).
+      const res = await fetch(`${PURCHASE_API_PATHS.lookup}?${lookupQuery(t, m.value, pk, true)}`);
+      const body = (await res.json()) as { results?: LookupRow[] };
+      const found = body.results ?? [];
+      // A search that may have been cut (20 or more names hold the text) cannot say the record is
+      // missing: it was just made, so it is taken. A shorter list without it is the field's filter.
+      const listed = found.some((r) => r.value === m.value) || found.length >= LOOKUP_CUT;
+      if (listed) latest.current.pick(m.value);
+      else toast.error(`${m.value} was created, but this field does not list it, so it was not selected.`);
+      postLinkMessage({ kind: "ack", token: m.token, ok: listed });
+    } catch {
+      toast.error(`${m.value} was created. Choose it from the list: it could not be checked just now.`);
+      postLinkMessage({ kind: "ack", token: m.token, ok: false });
+    }
+  }
+
+  const createHref = (token: string) => linkCreateHref(type, text ?? "", params, token);
+  const offerCreate = canCreate && createHref("x".repeat(16)) !== null;
+  const extras: ("create" | "advanced")[] = [...(offerCreate ? (["create"] as const) : []), "advanced"];
+  const count = rows.length + extras.length;
+
+  function startCreate() {
+    const token = newLinkToken();
+    const href = createHref(token);
+    if (!href) return;
+    waiting.current.add(token);
+    if (!stopListening.current) {
+      stopListening.current = listenLinkMessages((m) => {
+        if (m.kind !== "created" || !waiting.current.has(m.token)) return;
+        waiting.current.delete(m.token);
+        void taken(m);
+      });
+    }
+    setText(null);
+    setOpen(false);
+    window.open(href, "_blank");
+  }
+
+  function startAdvanced() {
+    setAdvanced(text ?? "");
+    setText(null);
+    setOpen(false);
+  }
+
+  function choose(i: number) {
+    if (i < rows.length) return pick(rows[i].value);
+    const x = extras[i - rows.length];
+    if (x === "create") startCreate();
+    else if (x === "advanced") startAdvanced();
+  }
+
+  const doctype = lookupDoctype(type);
+
   return (
     <div ref={box} className="relative">
       <input
@@ -405,14 +491,15 @@ export function LinkInput({ type, value, onChange, params, disabled, error, plac
           if (e.key === "ArrowDown") {
             e.preventDefault();
             setOpen(true);
-            setActive((a) => Math.min(a + 1, rows.length - 1));
+            setActive((a) => Math.min(a + 1, count - 1));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setActive((a) => Math.max(a - 1, 0));
           } else if (e.key === "Enter") {
-            if (open && rows[active]) {
+            // As Frappe's list (autoFirst): Enter takes the highlighted entry, the create entry too when nothing matched.
+            if (open && active < count && (active < rows.length || (!loading && rowsFor === query))) {
               e.preventDefault();
-              pick(rows[active].value);
+              choose(active);
             }
           } else if (e.key === "Escape") {
             setText(null);
@@ -425,7 +512,7 @@ export function LinkInput({ type, value, onChange, params, disabled, error, plac
       {open && !disabled && rect && typeof document !== "undefined" && createPortal(
         <div
           ref={list}
-          className="purchase-root fixed z-[60] max-h-72 overflow-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg"
+          className="purchase-root fixed z-[60] flex flex-col rounded-md border border-gray-200 bg-white shadow-lg"
           role="listbox"
           style={
             rect.bottom + 296 > window.innerHeight && rect.top > 300
@@ -433,28 +520,71 @@ export function LinkInput({ type, value, onChange, params, disabled, error, plac
               : { position: "fixed", top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 280) }
           }
         >
-          {loading && rows.length === 0 && (
-            <div className="flex items-center gap-2 px-3 py-2 text-xs text-gray-500">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Searching…
-            </div>
-          )}
-          {!loading && rows.length === 0 && <div className="px-3 py-2 text-xs text-gray-500">No results</div>}
-          {rows.map((r, i) => (
-            <button
-              key={r.value}
-              type="button"
-              role="option"
-              aria-selected={i === active}
-              className={cn("block w-full px-3 py-1.5 text-left", i === active ? "bg-gray-100" : "hover:bg-gray-50")}
-              onMouseEnter={() => setActive(i)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(r.value)}
-            >
-              <span className="block truncate text-[13px] font-medium text-gray-900">{r.value}</span>
-              {r.description && <span className="block truncate text-[11px] text-gray-500">{r.description}</span>}
-            </button>
-          ))}
+          {/* The results scroll; the create and search entries stay in view under them (a terms list comes whole). */}
+          <div className="max-h-60 overflow-auto py-1">
+            {loading && rows.length === 0 && (
+              <div className="flex items-center gap-2 px-3 py-2 text-xs text-gray-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Searching…
+              </div>
+            )}
+            {!loading && rows.length === 0 && <div className="px-3 py-2 text-xs text-gray-500">No results</div>}
+            {rows.map((r, i) => (
+              <button
+                key={r.value}
+                type="button"
+                role="option"
+                aria-selected={i === active}
+                className={cn("block w-full px-3 py-1.5 text-left", i === active ? "bg-gray-100" : "hover:bg-gray-50")}
+                onMouseEnter={() => setActive(i)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(r.value)}
+              >
+                <span className="block truncate text-[13px] font-medium text-gray-900">{r.value}</span>
+                {r.description && <span className="block truncate text-[11px] text-gray-500">{r.description}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="border-t border-gray-100 py-1">
+            {extras.map((x, k) => {
+              const i = rows.length + k;
+              return (
+                <button
+                  key={x}
+                  type="button"
+                  role="option"
+                  aria-selected={i === active}
+                  data-link-option={x}
+                  className={cn("flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-[13px] text-blue-700", i === active ? "bg-gray-100" : "hover:bg-gray-50")}
+                  onMouseEnter={() => setActive(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(i)}
+                >
+                  {x === "create" ? <Plus className="h-3.5 w-3.5" aria-hidden /> : <Search className="h-3.5 w-3.5" aria-hidden />}
+                  {x === "create" ? createLabel(doctype) : "Advanced Search"}
+                </button>
+              );
+            })}
+          </div>
         </div>,
+        document.body,
+      )}
+      {advanced !== null && typeof document !== "undefined" && createPortal(
+        <LinkSelector
+          type={type}
+          doctype={doctype}
+          params={params}
+          initial={advanced}
+          canCreate={offerCreate}
+          onPick={(v) => {
+            setAdvanced(null);
+            pick(v);
+          }}
+          onCreate={() => {
+            setAdvanced(null);
+            startCreate();
+          }}
+          onClose={() => setAdvanced(null)}
+        />,
         document.body,
       )}
     </div>

@@ -9,9 +9,13 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { addressDisplay } from "../../address";
 import { isCountry } from "../../countries";
-import { addressGst, partyGst } from "../../gstin";
+import { gstApiConfigured } from "../../gst-api/client";
+import { GST_KEYS, statusValues } from "../../gst-api/notes";
+import { lookedUpGstCategory, readGstinStatus } from "../../gst-api/store";
+import { addressGst, checkGstin, partyGst } from "../../gstin";
 import type { ActionResult } from "../../orders/form-schema";
 import type { PurchaseUser } from "../../server/current-user";
+import { logPurchaseDelete } from "../../server/audit";
 import { db } from "../../server/db";
 import { assertFresh, dateOf, linkId, MasterError, masterResult, refuseIf, stampsOf, ymd, type Stamp } from "../kit";
 import { deleteContactAndAddress, insertAddress, insertContact, partyCards, type AddressCard, type ContactCard } from "../parties";
@@ -51,7 +55,7 @@ export async function loadSupplier(id: string): Promise<SupplierDoc | null> {
     },
   });
   if (!s) return null;
-  const [cards, orders, stamps] = await Promise.all([partyCards(db, { supplierId: s.id }), db.purchaseOrder.count({ where: { supplierId: s.id } }), stampsOf(s)]);
+  const [cards, orders, stamps, gstinRow] = await Promise.all([partyCards(db, { supplierId: s.id }), db.purchaseOrder.count({ where: { supplierId: s.id } }), stampsOf(s), readGstinStatus(s.gstin)]);
   return {
     id: s.id,
     code: s.code,
@@ -85,6 +89,9 @@ export async function loadSupplier(id: string): Promise<SupplierDoc | null> {
       on_hold: s.onHold,
       hold_type: s.holdType,
       release_date: ymd(s.releaseDate),
+      // India Compliance's status line under GSTIN (the kept status; never saved) and whether it can refresh.
+      ...statusValues(gstinRow),
+      [GST_KEYS.api]: gstApiConfigured(),
     },
     ...cards,
     orders,
@@ -134,8 +141,11 @@ export function saveSupplier(user: PurchaseUser, req: SaveSupplierRequest): Prom
     const country = str(v, "country");
     if (country && !isCountry(country)) throw fieldError("country", `Could not find Country: ${country}`);
 
-    // India Compliance's validate_party: GSTIN checked, GST Category set from it, PAN from it.
-    const gst = partyGst({ gstin: str(v, "gstin"), gstCategory: str(v, "gst_category"), pan: str(v, "pan"), country });
+    // India Compliance's validate_party: GSTIN checked, GST Category set from it (fetch_or_guess_gst_category:
+    // the GSTIN lookup's, when it is set up and answers, else guessed), PAN from it.
+    const typed = checkGstin(str(v, "gstin"));
+    const lookedUp = "gstin" in typed && typed.gstin ? await lookedUpGstCategory(typed.gstin) : null;
+    const gst = partyGst({ gstin: str(v, "gstin"), gstCategory: str(v, "gst_category"), pan: str(v, "pan"), country, lookedUp });
     refuseIf(Object.fromEntries(gst.problems.map((p) => [p.field, p.message])));
     if (gst.gstCategory !== str(v, "gst_category")) notices.push(`GST Category updated to ${gst.gstCategory}.`);
 
@@ -293,6 +303,7 @@ export function deleteSupplier(_user: PurchaseUser, id: string): Promise<ActionR
       await tx.purchaseSupplier.update({ where: { id: s.id }, data: { primaryContactId: null, primaryAddressId: null } });
       await deleteContactAndAddress(tx, { supplierId: s.id });
       await tx.purchaseSupplier.delete({ where: { id: s.id } });
+      await logPurchaseDelete(tx, "Supplier", s.code, s.id);
     });
     return undefined;
   });

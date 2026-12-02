@@ -177,14 +177,9 @@ export function ItemRowForm({ index, t, onClose, onMove }: { index: number; t: T
           <Field label="IGST Amt"><ReadOnly value={pct(calc?.igstAmt)} /></Field>
         </div>
       </Section>
-      <Section title="Warehouse and Accounting">
+      {/* Target Warehouse and Expense Account taken off (owner, 1 Dec 2026: "not required"); see orders/save.ts. */}
+      <Section title="Accounting">
         <div className="grid gap-x-6 gap-y-3 md:grid-cols-2">
-          <Field label="Target Warehouse" error={p("warehouse")}>
-            <LinkInput type="warehouse" params={{ company: f.values.company }} value={row.warehouse} onChange={(x) => set({ warehouse: x })} disabled={!ed} error={p("warehouse")} />
-          </Field>
-          <Field label="Expense Account" error={p("expenseAccount")}>
-            <LinkInput type="expenseAccount" params={{ company: f.values.company }} value={row.expenseAccount} onChange={(x) => set({ expenseAccount: x })} disabled={!ed} error={p("expenseAccount")} />
-          </Field>
           <Field label="Cost Center" error={p("costCenter")}>
             <LinkInput type="costCenter" params={{ company: f.values.company }} value={row.costCenter} onChange={(x) => set({ costCenter: x })} disabled={!ed} error={p("costCenter")} />
           </Field>

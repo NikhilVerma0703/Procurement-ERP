@@ -16,6 +16,7 @@ import { flt } from "../calc/pymath";
 import { COUNTRIES } from "../countries";
 import { fieldErrorsOf, type ActionResult } from "../orders/form-schema";
 import { versionDiff } from "../orders/version";
+import { logPurchaseDelete } from "../server/audit";
 import type { PurchaseUser } from "../server/current-user";
 import { db } from "../server/db";
 import { seriesKey } from "../stock/receipt-meta";
@@ -34,6 +35,8 @@ import {
 } from "../stock/material-request";
 import { postStockEntry, stockEntryCancelRefusal, StockEntryError, validateStockEntry, writeStockEntry } from "../stock/stock-entry";
 import { StockPostingError } from "../stock/stock-post";
+import { deleteStockMaster, STOCK_MASTER_RULES, stockMasterDeleteRefusal, stockMasterName, writeStockMaster } from "./stock-masters-save";
+import { isToolError, TOOL_AFTER_STATUS, TOOL_CANCEL_REFUSAL, TOOL_RULES, TOOL_WRITERS, toolNewDoc } from "../stock/tool-hooks";
 
 type Tx = Prisma.TransactionClient;
 
@@ -53,7 +56,12 @@ const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0) || 0);
 const rowsOf = (v: unknown): Doc[] => (Array.isArray(v) ? (v as Doc[]) : []);
 
 /** The DocTypes whose edits the old site kept as Versions (track_changes, captured 21-11-2026). */
-const TRACK_CHANGES = new Set(["Item Price", "Item Alternative", "Item Manufacturer", "Customs Tariff Number"]);
+const TRACK_CHANGES = new Set([
+  "Item Price", "Item Alternative", "Item Manufacturer", "Customs Tariff Number",
+  // track_changes on the old site's 30-11-2026 definitions (final audit): Stock Entry, Stock Reconciliation and
+  // Landed Cost Voucher kept their draft edits as Versions too.
+  "Stock Entry", "Stock Reconciliation", "Landed Cost Voucher",
+]);
 
 // ---------------------------------------------------------------------------------------------
 // A new document: Frappe's set_default_values (a field's default, "Today", the first option of a
@@ -95,6 +103,7 @@ export function newDoc(s: DocScreen, prefill: Record<string, string> = {}): Doc 
     if (child) doc.items = [childRowFor(s.doctype, "items", child, doc, 1)];
     doc.posting_time = new Date(Date.now() + 330 * 60_000).toISOString().slice(11, 19);
   }
+  toolNewDoc(s.doctype, doc);
   return doc;
 }
 
@@ -195,6 +204,8 @@ const RULES: Record<string, Rule> = {
   "Material Request": async (tx, doc) => validateMaterialRequest(tx, doc),
   // stock_entry.py validate (stock/stock-entry.ts); a submission also needs every incoming row's rate.
   "Stock Entry": async (tx, doc) => validateStockEntry(tx, doc, { submitting: Number(doc.docstatus) === 1 }),
+  // The Tools card (stock/tool-hooks.ts): Landed Cost Voucher, Quality Inspection, Stock Reconciliation.
+  ...TOOL_RULES,
 
   // item_group.py: the parent defaults to All Item Groups; a name an item has is refused; NestedSet:
   // a group with children stays a group, one root only; old_parent follows the parent.
@@ -225,6 +236,33 @@ const RULES: Record<string, Rule> = {
       refuse(`An item exists with same name (${self}), please change the item group name or rename the item`, "item_group_name");
     }
     doc.old_parent = str(doc.parent_item_group);
+  },
+
+  // supplier_group.py (NestedSet): the parent defaults to the root, All Supplier Groups; the parent is a group and not
+  // one of the group's own descendants; a group with children stays a group; old_parent follows the parent.
+  "Supplier Group": async (tx, doc, { isNew, name }) => {
+    if (!str(doc.parent_supplier_group)) {
+      const root = await tx.purchaseSupplierGroup.findUnique({ where: { code: "All Supplier Groups" }, select: { code: true } });
+      if (root && (isNew || name !== "All Supplier Groups")) doc.parent_supplier_group = "All Supplier Groups";
+    }
+    const self = isNew ? str(doc.supplier_group_name) : name;
+    if (self && str(doc.parent_supplier_group) === self) refuse("Supplier Group cannot be added to its own descendants", "parent_supplier_group");
+    if (str(doc.parent_supplier_group)) {
+      const parent = await tx.purchaseSupplierGroup.findUnique({ where: { code: str(doc.parent_supplier_group) }, select: { isGroup: true } });
+      if (parent && !parent.isGroup) refuse(`Parent Supplier Group ${str(doc.parent_supplier_group)} is not a group (its "Is Group" is off)`, "parent_supplier_group");
+      if (!isNew && self) {
+        let at = str(doc.parent_supplier_group);
+        for (let hops = 0; at && hops < 100; hops++) {
+          if (at === self) refuse("Supplier Group cannot be added to its own descendants", "parent_supplier_group");
+          at = (await tx.purchaseSupplierGroup.findUnique({ where: { code: at }, select: { parentCode: true } }))?.parentCode ?? "";
+        }
+      }
+    }
+    if (!isNew && self && !num(doc.is_group)) {
+      const child = await tx.purchaseSupplierGroup.findFirst({ where: { parentCode: self }, select: { code: true } });
+      if (child) refuse(`Supplier Group ${self} cannot be a leaf node as it has children`, "is_group");
+    }
+    doc.old_parent = str(doc.parent_supplier_group);
   },
 
   // price_list.py: "Price List must be applicable for Buying or Selling".
@@ -430,7 +468,10 @@ async function nameInSeries(tx: Tx, series: string, doc: Doc): Promise<string> {
 async function nameOf(tx: Tx, s: DocScreen, doc: Doc): Promise<string> {
   const l = layoutOf(s);
   let name = "";
-  if (s.doctype === "Product Bundle") name = str(doc.new_item_code);
+  // Stock › Settings' own naming (warehouse.py autoname; a ".#####" pattern): doc/stock-masters-save.ts.
+  const own = await stockMasterName(tx, s.doctype, l.autoname, doc);
+  if (own !== null) name = own;
+  else if (s.doctype === "Product Bundle") name = str(doc.new_item_code);
   else if (l.autoname?.startsWith("field:")) name = str(doc[l.autoname.slice(6)]);
   else if (l.autoname === "naming_series:") name = await nameInSeries(tx, str(doc.naming_series) || (l.fields.find((f) => f.fieldname === "naming_series")?.options ?? "").split("\n")[0], doc);
   else name = newRowName();
@@ -454,7 +495,9 @@ async function loadStored(tx: Tx, s: DocScreen, id: string): Promise<Stored | nu
   const rows =
     s.store.kind === "table"
       ? await tx.$queryRaw<{ id: string; legacy: Doc | null }[]>`SELECT id, legacy FROM ${Prisma.raw(`"${s.store.table}"`)} WHERE id = ${id} FOR UPDATE`
-      : await tx.$queryRaw<{ id: string; legacy: Doc | null }[]>`SELECT id, legacy FROM purchase_documents WHERE id = ${id} AND doctype = ${s.doctype} FOR UPDATE`;
+      : s.store.kind === "overlay"
+        ? await tx.$queryRaw<{ id: string; legacy: Doc | null }[]>`SELECT t.id, t.legacy FROM (${Prisma.raw(s.store.sql)}) t WHERE t.id = ${id}`
+        : await tx.$queryRaw<{ id: string; legacy: Doc | null }[]>`SELECT id, legacy FROM purchase_documents WHERE id = ${id} AND doctype = ${s.doctype} FOR UPDATE`;
   const r = rows[0];
   if (!r) return null;
   const legacy = r.legacy ?? {};
@@ -500,6 +543,11 @@ const dateOrNull = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(str(v)) ? new Dat
 /** Writes the record (and its table's own columns). */
 async function writeRecord(tx: Tx, s: DocScreen, id: string | null, name: string, legacy: Doc, user: PurchaseUser): Promise<string> {
   const doc = legacy;
+  // Warehouse, UOM, Item Attribute, Batch, Serial No: their own tables' columns (doc/stock-masters-save.ts).
+  const own = await writeStockMaster(tx, s.doctype, id, name, legacy, user);
+  if (own !== null) return own;
+  const tool = TOOL_WRITERS[s.doctype];
+  if (tool) return tool(tx, id, name, doc);
   switch (s.doctype) {
     case "Item Group": {
       const data = { code: name, parentCode: textOrNull(doc.parent_item_group), isGroup: str(doc.is_group) === "1", legacy: json(doc) };
@@ -526,6 +574,11 @@ async function writeRecord(tx: Tx, s: DocScreen, id: string | null, name: string
       return id
         ? (await tx.purchaseItemPrice.update({ where: { id }, data, select: { id: true } })).id
         : (await tx.purchaseItemPrice.create({ data: { ...data, createdBy: user.email }, select: { id: true } })).id;
+    }
+    case "Supplier Group": {
+      // The final Buying audit (30-11-2026): the typed columns suppliers link by, and the old row (scripts/0178).
+      const data = { code: name, parentCode: textOrNull(doc.parent_supplier_group), isGroup: str(doc.is_group) === "1", legacy: json(doc) };
+      return id ? (await tx.purchaseSupplierGroup.update({ where: { id }, data, select: { id: true } })).id : (await tx.purchaseSupplierGroup.create({ data, select: { id: true } })).id;
     }
     case "Material Request":
       return writeMaterialRequest(tx, id, doc);
@@ -584,6 +637,7 @@ export interface SaveDocRequest {
 async function afterDocStatus(tx: Tx, s: DocScreen, doc: Doc, who: { email: string; stamp: string }): Promise<void> {
   if (s.doctype === "Material Request") await updateRequestedQty(tx, doc, who);
   if (s.doctype === "Stock Entry") await postStockEntry(tx, str(doc.name), doc, { ...who, now: new Date() }, Number(doc.docstatus) === 2);
+  await TOOL_AFTER_STATUS[s.doctype]?.(tx, doc, { ...who, now: new Date() });
 }
 
 /** Frappe's version entry for a submission or cancellation ("submitted this document"). */
@@ -599,7 +653,10 @@ async function docStatusVersion(tx: Tx, s: DocScreen, name: string, from: number
 /** Document._get_amended_name: "X" amends as "X-1", "X-1" as "X-2". */
 async function amendedName(tx: Tx, s: DocScreen, amendedFrom: string): Promise<string> {
   const from = await loadByName(tx, s, amendedFrom);
-  if (from && str(from.amended_from)) {
+  // amended_from comes with the form: only an existing, cancelled document is amended (Frappe's
+  // validate_amended_from); a second amendment of it is refused below as "already exists".
+  if (!from || num(from.docstatus) !== 2) return refuse(`Only a cancelled ${s.doctype} can be amended: ${amendedFrom}`);
+  if (str(from.amended_from)) {
     const parts = amendedFrom.split("-");
     return `${parts.slice(0, -1).join("-")}-${(Number.parseInt(parts[parts.length - 1], 10) || 0) + 1}`;
   }
@@ -670,11 +727,12 @@ export async function saveDoc(user: PurchaseUser, s: DocScreen, req: SaveDocRequ
     const out = await db.$transaction(async (tx) => {
       const stored = req.id ? await loadStored(tx, s, req.id) : null;
       if (req.id && !stored) refuse(`This ${s.doctype} no longer exists.`);
-      if (stored && req.modified && str(stored.legacy.modified) !== req.modified) {
+      // A record that keeps no `modified` (UOM: only its typed columns) cannot be compared.
+      if (stored && req.modified && str(stored.legacy.modified) && str(stored.legacy.modified) !== req.modified) {
         refuse(`Document has been modified after you have opened it (${req.modified}, ${str(stored.legacy.modified)}). Please refresh to get the latest document.`);
       }
       const isNew = !stored;
-      if (stored && formRules(s.doctype, stored.doc, false).readOnly) refuse("This is a root item group and cannot be edited.");
+      if (stored && formRules(s.doctype, stored.doc, false).readOnly) refuse(`This is a root ${s.doctype === "Supplier Group" ? "supplier group" : "item group"} and cannot be edited.`);
       if (stored && submittable && num(stored.doc.docstatus) !== 0) refuse(num(stored.doc.docstatus) === 1 ? "Cannot edit a submitted document" : "Cannot edit a cancelled document");
       const base = stored?.doc ?? newDoc(s);
       // A new amendment keeps what it amends (amended_from is not typed on the form).
@@ -683,6 +741,7 @@ export async function saveDoc(user: PurchaseUser, s: DocScreen, req: SaveDocRequ
       doc.docstatus = req.submit ? 1 : 0;
       await applyFetches(tx, l, doc, children);
       await RULES[s.doctype]?.(tx, doc, { isNew, name: stored?.name ?? null });
+      await STOCK_MASTER_RULES[s.doctype]?.(tx, doc, { isNew, name: stored?.name ?? null }, refuse);
       const missing = missingFields(effectiveLayout(l, doc, isNew), children, doc);
       if (missing.summary) throw new UserError(missing.summary, missing.errors);
       await validateLinks(tx, l, doc, children);
@@ -711,12 +770,12 @@ export async function saveDoc(user: PurchaseUser, s: DocScreen, req: SaveDocRequ
         }
       }
       return { id, name, modified: stamp };
-    });
+    }, { timeout: 30_000 }); // a submission may post the stock ledger and value later entries again (receipt-save.ts does the same)
     return { ok: true, value: out };
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message, fieldErrors: e.fieldErrors };
     if (e instanceof MaterialRequestError) return { ok: false, error: e.message, fieldErrors: e.field ? { [e.field]: e.message } : undefined };
-    if (e instanceof StockEntryError || e instanceof StockPostingError) return { ok: false, error: e.message };
+    if (e instanceof StockEntryError || e instanceof StockPostingError || isToolError(e)) return { ok: false, error: e.message };
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { ok: false, error: `${s.doctype} already exists` };
     throw e;
   }
@@ -726,7 +785,7 @@ export async function saveDoc(user: PurchaseUser, s: DocScreen, req: SaveDocRequ
 async function cancelRefusal(tx: Tx, s: DocScreen, name: string): Promise<string | null> {
   if (s.doctype === "Material Request") return materialRequestCancelRefusal(tx, name);
   if (s.doctype === "Stock Entry") return stockEntryCancelRefusal(tx, name);
-  return null;
+  return (await TOOL_CANCEL_REFUSAL[s.doctype]?.(tx, name)) ?? null;
 }
 
 /**
@@ -785,11 +844,11 @@ export async function changeDocStatus(
         });
       }
       return { id: st.id, name: st.name, modified: stamp };
-    });
+    }, { timeout: 30_000 });
     return { ok: true, value: out };
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message };
-    if (e instanceof MaterialRequestError || e instanceof StockEntryError || e instanceof StockPostingError) return { ok: false, error: e.message };
+    if (e instanceof MaterialRequestError || e instanceof StockEntryError || e instanceof StockPostingError || isToolError(e)) return { ok: false, error: e.message };
     throw e;
   }
 }
@@ -806,6 +865,14 @@ async function deleteRefusal(tx: Tx, s: DocScreen, stored: Stored): Promise<stri
       const item = await tx.purchaseItem.findFirst({ where: { itemGroup: { code: name } }, select: { code: true } });
       return item ? linked("Item", item.code) : null;
     }
+    case "Supplier Group": {
+      // NestedSet on_trash, then Frappe's linked-document check (a supplier, a Pricing Rule's row).
+      if (!str(stored.doc.parent_supplier_group)) return `Root ${s.doctype} cannot be deleted`;
+      const child = await tx.purchaseSupplierGroup.findFirst({ where: { parentCode: name }, select: { code: true } });
+      if (child) return `Cannot delete ${name} as it has child nodes`;
+      const supplier = await tx.purchaseSupplier.findFirst({ where: { supplierGroup: { code: name } }, select: { code: true } });
+      return supplier ? linked("Supplier", supplier.code) : null;
+    }
     case "Price List": {
       const ip = await tx.purchaseItemPrice.findFirst({ where: { priceListCode: name }, select: { erpnextName: true } });
       if (ip) return linked("Item Price", ip.erpnextName);
@@ -821,7 +888,8 @@ async function deleteRefusal(tx: Tx, s: DocScreen, stored: Stored): Promise<stri
       return item.length ? linked("Item", item[0].code) : null;
     }
     default:
-      return null;
+      // Stock › Settings and Serial No and Batch (doc/stock-masters-save.ts).
+      return (await stockMasterDeleteRefusal(tx, s.doctype, name)) ?? null;
   }
 }
 
@@ -836,8 +904,14 @@ export async function deleteDoc(user: PurchaseUser, s: DocScreen, id: string): P
       const why = await deleteRefusal(tx, s, stored!);
       if (why) refuse(why);
       if (s.doctype === "Item Manufacturer" && num(stored!.doc.is_default)) await afterSave(tx, s, stored!.name, { ...stored!.doc, is_default: 0 }, siteDateTime(), false);
-      if (s.store.kind === "table") await tx.$executeRaw`DELETE FROM ${Prisma.raw(`"${s.store.table}"`)} WHERE id = ${id}`;
-      else await tx.purchaseDocument.delete({ where: { id } });
+      // A UOM, an Item Attribute, a Warehouse and its empty Bins: deleted (and logged) by their own rule.
+      if (!(await deleteStockMaster(tx, s.doctype, id, stored!.name))) {
+        if (s.store.kind === "table") await tx.$executeRaw`DELETE FROM ${Prisma.raw(`"${s.store.table}"`)} WHERE id = ${id}`;
+        else await tx.purchaseDocument.delete({ where: { id } });
+        // ERP merge review, 25 Nov 2026: a permanent delete writes the ERP's action_log row in its own
+        // transaction, as every other delete of the module does (server/audit.ts).
+        await logPurchaseDelete(tx, s.doctype, stored!.name, id);
+      }
       await tx.purchaseLike.deleteMany({ where: { doctype: s.doctype, recordId: id } });
       await tx.purchaseDocEvent.create({
         data: { source: "app", doctype: s.doctype, docName: stored!.name, kind: "DELETED", at: new Date(), byEmail: user.email, data: { doc: stored!.legacy } as unknown as Prisma.InputJsonValue },

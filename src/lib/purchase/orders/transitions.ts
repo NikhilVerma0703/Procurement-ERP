@@ -23,7 +23,9 @@ import { z } from "zod";
 import { purchaseCan } from "../access";
 import { purchaseOrderStatus, type PoStatus } from "../calc/index";
 import { dbDecimal } from "../calc/pymath";
-import { recordOrderEvent } from "../server/audit";
+import { logPurchaseDelete, recordOrderEvent } from "../server/audit";
+import { lockLedger } from "../stock/stock-post";
+import { orderBinPairs, refreshOrderBins } from "./bins";
 import type { PurchaseUser } from "../server/current-user";
 import { db } from "../server/db";
 import type { ActionResult } from "./form-schema";
@@ -76,12 +78,23 @@ const VERB: Record<PoAction, string> = {
   reopen: "re-opened", update: "updated", updateItems: "updated", makeReceipt: "received",
 };
 
+/**
+ * ERP merge review, 25 Nov 2026 (G): the actions after which ERPNext ran update_ordered_qty (on_submit,
+ * on_cancel, update_status, update_child_qty_rate) — the PO's Bins are refreshed (./bins.ts).
+ */
+const BIN_ACTIONS: ReadonlySet<PoAction> = new Set<PoAction>(["approve", "reject", "cancel", "close", "hold", "resume", "reopen", "updateItems"]);
+
 /** Runs one action on a locked PO: who may, in which state, unchanged since opened. */
 async function onOrder(user: PurchaseUser, req: ActionRequest, action: PoAction, fn: (s: Step) => Promise<void>): Promise<ActionResult> {
   if (!purchaseCan(user, ACTION_NEEDS[action])) return { ok: false, error: `You are not permitted to do this (${VERB[action]}).` };
   try {
     await db.$transaction(
       async (tx) => {
+        // ERP merge review, 25 Nov 2026 (G, D): the stock ledger's lock BEFORE the PO's row — the one
+        // lock order (stock/stock-post.ts lockLedger): a receipt's submit takes it first too, so a PO
+        // action and a receipt against it run one after the other and neither can deadlock the other.
+        const bins = BIN_ACTIONS.has(action);
+        if (bins) await lockLedger(tx);
         await tx.$queryRaw`select id from purchase_orders where id = ${req.id} for update`;
         const before = await orderRecord(req.id, tx);
         if (!before) throw new UserError("This Purchase Order no longer exists.");
@@ -89,7 +102,11 @@ async function onOrder(user: PurchaseUser, req: ActionRequest, action: PoAction,
         if (!stateAllows(state, action)) throw new UserError(`${before.number} cannot be ${VERB[action]} while it is ${state.docStatus === "Draft" ? "a draft" : state.status}.`);
         assertUnchanged(before.updatedAt, req.expectedUpdatedAt);
         const t0 = Date.now();
+        const pairsBefore = bins ? await orderBinPairs(tx, before.id) : [];
         await fn({ tx, before, by: user.email, at: (i) => new Date(t0 + i) });
+        // ERP merge review, 25 Nov 2026 (G): every Bin the PO's rows named before the action or name
+        // after it (Update Items can drop a row or move it), once the status and quantities changed.
+        if (bins) await refreshOrderBins(tx, [...pairsBefore, ...(await orderBinPairs(tx, before.id))], user.email);
       },
       { timeout: 30000 },
     );
@@ -149,13 +166,47 @@ export async function submitOrder(user: PurchaseUser, req: ActionRequest, decisi
 // Cancel
 // ---------------------------------------------------------------------------
 
+/**
+ * ERP merge review, 25 Nov 2026 (D): the submitted document made against the PO that stops its cancel
+ * (Frappe's check_no_back_links_exist looked at every submitted document with a Link to it), or null.
+ * purchase_order_links holds what the importer found on the old site; the Purchase Receipts and Gate
+ * Entries (its Po No is a Link to the PO) made in this module are in their own tables, read here
+ * under the same locks their submissions take (onOrder; stock/receipt-save.ts, gate-entry-save.ts).
+ * A receipt those tables hold is read there, not from the import's snapshot: one cancelled here no
+ * longer holds the PO.
+ */
+async function submittedBackLink(s: Step): Promise<{ docType: string; docName: string } | null> {
+  const { id, number } = s.before;
+  const links = await s.tx.purchaseOrderLink.findMany({
+    where: { orderId: id, docType: { notIn: [...SOURCES] }, OR: [{ docStatus: null }, { docStatus: { notIn: [...NOT_SUBMITTED] } }] },
+    orderBy: [{ docType: "asc" }, { docName: "asc" }],
+    select: { docType: true, docName: true },
+  });
+  const linkedReceipts = links.filter((l) => l.docType === "Purchase Receipt").map((l) => l.docName);
+  const held = new Set(
+    linkedReceipts.length ? (await s.tx.purchaseReceipt.findMany({ where: { number: { in: linkedReceipts } }, select: { number: true } })).map((r) => r.number) : [],
+  );
+  const link = links.find((l) => !(l.docType === "Purchase Receipt" && held.has(l.docName)));
+  if (link) return link;
+  const againstPo = { OR: [{ orderId: id }, { orderNumber: number }] };
+  const receipt = await s.tx.purchaseReceipt.findFirst({
+    where: { docStatus: "SUBMITTED", items: { some: againstPo } },
+    orderBy: { number: "asc" },
+    select: { number: true },
+  });
+  if (receipt) return { docType: "Purchase Receipt", docName: receipt.number };
+  const gate = await s.tx.purchaseGateEntry.findFirst({
+    where: { docStatus: "SUBMITTED", OR: [...againstPo.OR, { items: { some: againstPo } }] },
+    orderBy: { number: "asc" },
+    select: { number: true },
+  });
+  return gate ? { docType: "Gate Entry", docName: gate.number } : null;
+}
+
 export async function cancelOrder(user: PurchaseUser, req: ActionRequest): Promise<ActionResult> {
   return onOrder(user, req, "cancel", async (s) => {
     // Frappe's check_no_back_links_exist: a submitted document made against the PO refuses it.
-    const link = await s.tx.purchaseOrderLink.findFirst({
-      where: { orderId: s.before.id, docType: { notIn: [...SOURCES] }, OR: [{ docStatus: null }, { docStatus: { notIn: [...NOT_SUBMITTED] } }] },
-      orderBy: [{ docType: "asc" }, { docName: "asc" }],
-    });
+    const link = await submittedBackLink(s);
     if (link) throw new UserError(`Cannot delete or cancel because Purchase Order ${s.before.number} is linked with ${link.docType} ${link.docName}`);
     await s.tx.purchaseOrder.update({ where: { id: s.before.id }, data: { docStatus: "CANCELLED", status: "CANCELLED", updatedBy: s.by } });
     const after = await recordVersion(s.tx, s.before, s.by, s.at(0));
@@ -226,6 +277,7 @@ export async function deleteOrder(user: PurchaseUser, req: ActionRequest): Promi
       await s.tx.$executeRaw`update purchase_naming_series set current = current - 1 where prefix = ${s.before.namingSeries} and current = ${count}`;
     }
     await s.tx.purchaseOrder.delete({ where: { id: s.before.id } });
+    await logPurchaseDelete(s.tx, "Purchase Order", s.before.number, s.before.id);
     await recordOrderEvent(s.tx, {
       orderId: null, orderNumber: s.before.number, kind: "DELETED", byEmail: s.by,
       subject: `Purchase Order ${s.before.number}`, data: lastContent as Prisma.InputJsonValue, at: s.at(0),

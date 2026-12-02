@@ -1,0 +1,66 @@
+{
+ "doctype": "Item Attribute",
+ "module": "Stock",
+ "istable": false,
+ "issingle": false,
+ "isSubmittable": false,
+ "autoname": "field:attribute_name",
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "DESC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "attribute_name",
+   "label": "Attribute Name",
+   "fieldtype": "Data",
+   "reqd": true,
+   "inListView": true
+  },
+  {
+   "fieldname": "numeric_values",
+   "label": "Numeric Values",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "section_break_4",
+   "fieldtype": "Section Break",
+   "dependsOn": "numeric_values"
+  },
+  {
+   "fieldname": "from_range",
+   "label": "From Range",
+   "fieldtype": "Float",
+   "default": "0"
+  },
+  {
+   "fieldname": "increment",
+   "label": "Increment",
+   "fieldtype": "Float",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_8",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "to_range",
+   "label": "To Range",
+   "fieldtype": "Float",
+   "default": "0"
+  },
+  {
+   "fieldname": "section_break_5",
+   "fieldtype": "Section Break",
+   "dependsOn": "eval: !doc.numeric_values"
+  },
+  {
+   "fieldname": "item_attribute_values",
+   "label": "Item Attribute Values",
+   "fieldtype": "Table",
+   "options": "Item Attribute Value"
+  }
+ ]
+}

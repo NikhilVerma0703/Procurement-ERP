@@ -18,17 +18,21 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Printer } from "lucide-react";
 import { toast } from "sonner";
-import { changeDocStatusAction, deleteDocAction, fetchLinkedAction, rowDetailsAction, saveDocAction } from "@/app/purchase/doc-actions";
+import { changeDocStatusAction, deleteDocAction, fetchLinkedAction, formButtonAction, rowDetailsAction, saveDocAction } from "@/app/purchase/doc-actions";
 import { JumpToField } from "@/components/purchase/form/JumpToField";
+import { LinkCreatedDone } from "@/components/purchase/form/LinkCreatedDone";
 import { ConfirmDialog } from "@/components/purchase/form/Grid";
 import { usePopover } from "@/components/purchase/ui/usePopover";
 import type { DoctypeLayout, LayoutField } from "@/lib/purchase/doc/layout";
 import { docIndicator } from "@/lib/purchase/doc/list-view";
-import { afterChange, childRowFor, effectiveLayout, fetchesFor, formRules, lookupFor, mayType, recompute, ROW_DETAIL_FIELDS, rowAfterChange } from "@/lib/purchase/doc/master-form";
+import { linkTokenOf } from "@/lib/purchase/link-create";
+import { afterChange, childRowFor, effectiveLayout, fetchesFor, formRules, lookupFor, mayType, recompute, ROW_DETAIL_FIELDS, rowAfterChange, type FormButton } from "@/lib/purchase/doc/master-form";
 import type { DocScreenKey } from "@/lib/purchase/doc/screens";
 import type { ChildLayouts } from "@/lib/purchase/doc/visible";
 import { DocumentForm, type FormBinding } from "./DocumentForm";
 import { IndicatorPill } from "./IndicatorPill";
+import { StockToolActions } from "@/components/purchase/stock/StockToolActions";
+import { toolCellAfterChange } from "@/lib/purchase/stock/tool-form";
 
 type Doc = Record<string, unknown>;
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -47,7 +51,7 @@ export function DocEditor(props: {
   childLayouts: ChildLayouts;
   prev: string | null;
   next: string | null;
-  buttons: { label: string; href: string }[];
+  buttons: FormButton[];
   /** "<DocType>\u0000<name>" → the page of a linked record. */
   hrefs: Record<string, string>;
   canWrite: boolean;
@@ -62,6 +66,8 @@ export function DocEditor(props: {
   /** The form sidebar (left), and the timeline under the form. */
   sidebar?: React.ReactNode;
   footer?: React.ReactNode;
+  /** A tab's own content (a Material Request's Connections; final audit, 30-11-2026). */
+  tabContent?: Record<string, React.ReactNode>;
 }) {
   const { id, doctype, layout, childLayouts } = props;
   const router = useRouter();
@@ -132,7 +138,10 @@ export function DocEditor(props: {
     },
     setCell: (table, index, fieldname, value) => {
       const before = rowsOf(docRef.current[table])[index];
-      update((d) => ({ ...d, [table]: rowsOf(d[table]).map((r, k) => (k === index ? rowAfterChange(doctype, table, { ...r, [fieldname]: value }, fieldname) : r)) }));
+      update((d) => {
+        const next = { ...d, [table]: rowsOf(d[table]).map((r, k) => (k === index ? rowAfterChange(doctype, table, { ...r, [fieldname]: value }, fieldname) : r)) };
+        return toolCellAfterChange(doctype, next, table, index, fieldname) ?? next;
+      });
       const tf = layout.fields.find((x) => x.fieldname === table);
       const child = tf ? childLayouts[tf.options ?? ""] : undefined;
       const f = child?.fields.find((x) => x.fieldname === fieldname);
@@ -173,8 +182,13 @@ export function DocEditor(props: {
     }));
   }
 
+  // Opened from a link field's "+ Create a new …" (link_token in the address): after the first save
+  // the record goes back to that field and this tab says so (lib/purchase/link-create.ts).
+  const [handed, setHanded] = useState<{ token: string; value: string; href: string } | null>(null);
+
   const save = (submit = false) =>
     startBusy(async () => {
+      if (handed) return;
       const r = await saveDocAction(props.screenKey, { id, doc: docRef.current, modified: modifiedRef.current, submit });
       if (!r.ok) {
         setErrors(r.fieldErrors ?? {});
@@ -185,7 +199,10 @@ export function DocEditor(props: {
       setDirty(false);
       modifiedRef.current = r.value.modified;
       toast.success(submit ? "Submitted" : "Saved");
-      if (!id) router.replace(`${props.listPath}/${encodeURIComponent(r.value.id)}`);
+      const href = `${props.listPath}/${encodeURIComponent(r.value.id)}`;
+      const token = !id ? linkTokenOf(window.location.search) : null;
+      if (token && r.value.name) setHanded({ token, value: r.value.name, href });
+      else if (!id) router.replace(href);
       else router.refresh();
     });
 
@@ -237,6 +254,8 @@ export function DocEditor(props: {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, readOnly]);
 
+  if (handed) return <LinkCreatedDone token={handed.token} doctype={doctype} value={handed.value} recordHref={handed.href} />;
+
   const saved = docIndicator(layout, doc);
   const pill = dirty && !readOnly ? { label: "Not Saved", colour: "orange" as const } : saved;
   const mr = doctype === "Material Request";
@@ -273,9 +292,29 @@ export function DocEditor(props: {
             {pill && <IndicatorPill label={pill.label} colour={pill.colour} />}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {props.buttons.map((b) => (
-              <Link key={b.label} href={b.href} className="po-btn-secondary">{b.label}</Link>
-            ))}
+            {props.buttons.map((b) =>
+              b.href !== undefined ? (
+                <Link key={b.label} href={b.href} className="po-btn-secondary">{b.label}</Link>
+              ) : (
+                <button
+                  key={b.label}
+                  type="button"
+                  className="po-btn-secondary"
+                  disabled={busy || !id || !props.canWrite}
+                  onClick={() =>
+                    startBusy(async () => {
+                      const r = await formButtonAction(props.screenKey, id!, b.action);
+                      if (!r.ok) return void toast.error(r.error);
+                      toast.success("Saved");
+                      router.refresh();
+                    })
+                  }
+                >
+                  {b.label}
+                </button>
+              ),
+            )}
+            <StockToolActions doctype={doctype} id={id} dirty={dirty} doc={doc} readOnly={readOnly} onApply={update} />
             {id && docstatus === 1 && (props.view ?? []).length > 0 && (
               <div ref={viewMenu.ref} className="relative">
                 <button type="button" className="po-btn-secondary" aria-haspopup="menu" aria-expanded={viewMenu.open} onClick={() => viewMenu.setOpen(!viewMenu.open)}>
@@ -353,7 +392,9 @@ export function DocEditor(props: {
         </div>
       </div>
       {rules.readOnly && (
-        <div className="mb-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-[13px] text-blue-800">This is a root item group and cannot be edited.</div>
+        <div className="mb-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-[13px] text-blue-800">
+          {props.doctype === "Supplier Group" ? "This is a root supplier group and cannot be edited." : "This is a root item group and cannot be edited."}
+        </div>
       )}
       <div className="flex items-start gap-5">
       {props.sidebar && <aside className="hidden w-[200px] shrink-0 lg:block" aria-label="Form sidebar">{props.sidebar}</aside>}
@@ -367,6 +408,7 @@ export function DocEditor(props: {
           options={{
             currency: str(doc.currency) || "INR",
             href: (_table, f, value) => (f.options ? props.hrefs[`${f.options}\u0000${value}`] ?? null : null),
+            tabContent: props.tabContent,
           }}
         />
       </section>

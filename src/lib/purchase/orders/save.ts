@@ -11,8 +11,15 @@
 //     disabled is refused (AccountsController.ensure_supplier_is_not_blocked,
 //     validate_party_frozen_disabled);
 //   * an item must exist, not be disabled or past its end of life, and not be a
-//     template (validate_for_items, get_item_details); a stock item needs a
-//     warehouse; a warehouse must be enabled and the PO company's;
+//     template (validate_for_items, get_item_details);
+//   * NOT kept: a stock item needing a warehouse. The owner took Target
+//     Warehouse and Expense Account off the PO (1 Dec 2026: "not required");
+//     the warehouse is chosen on the Purchase Receipt. A warehouse or expense
+//     account a row still carries (an older PO, an item's default) is stored
+//     when usable (an enabled warehouse of the PO's company; an account that
+//     exists) and dropped otherwise, never refused — nobody can see it to fix it;
+//     a stock row left with none takes Stock Settings' Default Warehouse (Stores -
+//     PESPL) when it is the PO company's, as the old site's get_item_warehouse did;
 //   * a whole-number UOM takes no fraction, for the row's UOM and its stock UOM
 //     (validate_uom_is_integer); an item's rows together reach its minimum
 //     order quantity (validate_minimum_order_qty);
@@ -34,6 +41,7 @@ import { addressDisplay, contactDisplay } from "../address";
 import { calculatePurchaseOrder, type CalcCurrency, type PurchaseOrderCalcResult } from "../calc/index";
 import { dbDecimal, flt } from "../calc/pymath";
 import { SITE_PRECISION } from "../calc/settings";
+import { STOCK_DEFAULT_WAREHOUSE } from "../stock/stock-settings";
 import { formatDate, siteToday } from "../format";
 import { sanitizeHtml } from "../html";
 import { recordOrderEvent } from "../server/audit";
@@ -86,7 +94,7 @@ async function resolve(d: OrderFormData) {
   };
   const itemCodes = uniq([...d.items.map((i) => i.itemCode), ...d.costOverheads.map((o) => o.serviceItem)]);
   const accountCodes = uniq([...d.taxes.map((t) => t.accountHead), ...d.costOverheads.map((o) => o.accountHead), ...d.items.map((i) => i.expenseAccount)]);
-  const warehouseCodes = uniq([d.setWarehouse, ...d.items.map((i) => i.warehouse)]);
+  const warehouseCodes = uniq([d.setWarehouse, ...d.items.map((i) => i.warehouse), STOCK_DEFAULT_WAREHOUSE]);
   const costCenterCodes = uniq([d.costCenter, ...d.items.map((i) => i.costCenter), ...d.taxes.map((t) => t.costCenter)]);
   const templateCodes = uniq(d.items.map((i) => i.itemTaxTemplate));
   const addressCodes = uniq([d.supplierAddress, d.shippingAddress, d.billingAddress]);
@@ -136,7 +144,11 @@ async function resolve(d: OrderFormData) {
 
   const itemBy = new Map(items.map((i) => [i.code, i]));
   const accountBy = new Map(accounts.map((a) => [a.code, a]));
-  const warehouseBy = new Map(warehouses.map((w) => [w.code, w]));
+  // Only the usable ones: a warehouse the form no longer shows is stored if usable, else dropped.
+  const warehouseBy = new Map(warehouses.filter((w) => !w.disabled && (!w.company || w.company.code === d.company)).map((w) => [w.code, w]));
+  // A stock row with no usable warehouse takes Stock Settings' Default Warehouse when it is the PO company's
+  // (get_item_warehouse's last step), so the receipt made from the PO opens with it filled.
+  const stockDefault = warehouses.find((w) => w.code === STOCK_DEFAULT_WAREHOUSE && !w.disabled && !w.isGroup && w.company?.code === d.company) ?? null;
   const costCenterBy = new Map(costCenters.map((c) => [c.code, c]));
   const templateBy = new Map(itemTemplates.map((t) => [t.code, t]));
   const addressBy = new Map(addresses.map((a) => [a.code, a]));
@@ -147,15 +159,6 @@ async function resolve(d: OrderFormData) {
     if (c && !addressBy.has(c)) fail(key, `Address ${c} not found`);
   }
   if (d.costCenter && !costCenterBy.has(d.costCenter)) fail("costCenter", `Cost Center ${d.costCenter} not found`);
-  // validate_warehouse: enabled, and the PO company's.
-  const checkWarehouse = (key: string, c: string | null) => {
-    if (!c) return;
-    const w = warehouseBy.get(c);
-    if (!w) fail(key, `Warehouse ${c} not found`);
-    else if (w.disabled) fail(key, `Disabled Warehouse ${c} cannot be used for this transaction.`);
-    else if (w.company && w.company.code !== d.company) fail(key, `Warehouse ${c} does not belong to company ${d.company}`);
-  };
-  checkWarehouse("setWarehouse", d.setWarehouse);
 
   const stockQtyByItem = new Map<string, number>();
   d.items.forEach((row, i) => {
@@ -169,8 +172,6 @@ async function resolve(d: OrderFormData) {
     if (item.endOfLife && ymd(item.endOfLife) <= siteToday()) fail(`${p}.itemCode`, `Item ${item.code} has reached its end of life on ${formatDate(item.endOfLife)}`);
     else if (item.disabled) fail(`${p}.itemCode`, `Item ${item.code} is disabled`);
     else if (item.hasVariants) fail(`${p}.itemCode`, `Item ${item.code} is a template, please select one of its variants`);
-    if (item.isStockItem && !row.warehouse) fail(`${p}.warehouse`, `Row #${idx}: Warehouse is mandatory for stock Item ${item.code}`);
-    checkWarehouse(`${p}.warehouse`, row.warehouse);
     const stockQty = flt(row.qty * row.conversionFactor, SITE_PRECISION.float);
     for (const [uomName, qty] of [[row.uom, row.qty], [item.stockUom, stockQty]] as const) {
       const uom = uomBy.get(uomName);
@@ -180,7 +181,6 @@ async function resolve(d: OrderFormData) {
       }
     }
     if (row.itemTaxTemplate && !templateBy.has(row.itemTaxTemplate)) fail(`${p}.itemTaxTemplate`, `Row #${idx}: Item Tax Template ${row.itemTaxTemplate} not found`);
-    if (row.expenseAccount && !accountBy.has(row.expenseAccount)) fail(`${p}.expenseAccount`, `Row #${idx}: Account ${row.expenseAccount} not found`);
     if (row.costCenter && !costCenterBy.has(row.costCenter)) fail(`${p}.costCenter`, `Row #${idx}: Cost Center ${row.costCenter} not found`);
     stockQtyByItem.set(item.code, (stockQtyByItem.get(item.code) ?? 0) + stockQty);
   });
@@ -205,7 +205,7 @@ async function resolve(d: OrderFormData) {
   return {
     errors,
     supplier, company, currency, priceList, taxCategory, taxTemplate, contact, ptTemplate, tcTemplate, letterHead, customer, customerContact,
-    itemBy, accountBy, warehouseBy, costCenterBy, templateBy, addressBy, termBy,
+    itemBy, accountBy, warehouseBy, stockDefault, costCenterBy, templateBy, addressBy, termBy,
   };
 }
 
@@ -395,8 +395,8 @@ function itemRows(d: OrderFormData, r: Ok, c: PurchaseOrderCalcResult, rows: Kep
       cgstAmt: dec(calc.cgstAmt),
       igst: dec(calc.igst),
       igstAmt: dec(calc.igstAmt),
-      warehouseId: row.warehouse ? r.warehouseBy.get(row.warehouse)!.id : null,
-      expenseAccountId: row.expenseAccount ? r.accountBy.get(row.expenseAccount)!.id : null,
+      warehouseId: (row.warehouse ? r.warehouseBy.get(row.warehouse)?.id : undefined) ?? (item.isStockItem ? r.stockDefault?.id : undefined) ?? null,
+      expenseAccountId: row.expenseAccount ? (r.accountBy.get(row.expenseAccount)?.id ?? null) : null,
       costCenterId: row.costCenter ? r.costCenterBy.get(row.costCenter)!.id : null,
       weightPerUnit: dec(calc.weightPerUnit),
       totalWeight: dec(calc.totalWeight),

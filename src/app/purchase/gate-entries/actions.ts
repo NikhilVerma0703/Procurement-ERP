@@ -2,6 +2,9 @@
 
 // The Gate Entry form's server actions (owner, 23-11-2026: Thiru R's Gate Entry). Each starts with
 // purchaseGate("stock") — the storekeeper's part of the ERP — and returns { ok, error, fieldErrors }.
+// ERP merge review, 25 Nov 2026: every write runs through purchaseWrite() (CLAUDE.md, seams), so
+// under View-as (or the view-only login) the form gets the module's refusal, not the error page
+// (tests/purchaseWriteSeam.test.ts, tests/purchase/write-seam.test.ts).
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/lib/purchase/orders/form-schema";
 import { gateEntryPath, PURCHASE_PATHS } from "@/lib/purchase/routes";
@@ -10,6 +13,7 @@ import { cancelGateEntry, deleteGateEntry, gateEntryFromPo, saveGateEntry, submi
 import type { Doc } from "@/lib/purchase/doc/store";
 import { deleteInRounds, type BulkOutcome } from "@/lib/purchase/bulk-delete";
 import { parseSelectedIds } from "@/lib/purchase/orders/selection";
+import { notifyAfter } from "@/lib/purchase/notify/dispatch";
 import { db } from "@/lib/purchase/server/db";
 import { purchaseWrite } from "@/lib/purchase/server/write";
 
@@ -23,28 +27,45 @@ const refresh = (id?: string) => {
 export async function saveGateEntryAction(req: { id: string | null; doc: unknown; modified: string | null; amendFrom?: string | null }): Promise<Saved> {
   const g = await purchaseGate("stock");
   if (!g.ok || !g.user) return { ok: false, error: purchaseRefusal(g) };
-  const r = await saveGateEntry(g.user, {
-    id: typeof req.id === "string" ? req.id : null,
-    doc: req.doc,
-    modified: typeof req.modified === "string" ? req.modified : null,
-    amendFrom: typeof req.amendFrom === "string" ? req.amendFrom : null,
-  });
+  const user = g.user;
+  // ERP merge review, 25 Nov 2026: through the View-as seam, as bulkDeleteGateEntriesAction below.
+  const w = await purchaseWrite(user, () =>
+    saveGateEntry(user, {
+      id: typeof req.id === "string" ? req.id : null,
+      doc: req.doc,
+      modified: typeof req.modified === "string" ? req.modified : null,
+      amendFrom: typeof req.amendFrom === "string" ? req.amendFrom : null,
+    }),
+  );
+  if (!w.done) return { ok: false, error: w.refusal };
+  const r = w.value;
   if (r.ok) refresh(r.value.id);
+  // The old site's e-mail notifications (lib/purchase/notify, docs/purchase/16): after the answer.
+  if (r.ok) notifyAfter("Gate Entry", r.value.id, { isNew: typeof req.id !== "string" || !req.id }, user.email);
   return r;
 }
 
 export async function submitGateEntryAction(req: { id: string; modified: string | null }): Promise<Saved> {
   const g = await purchaseGate("stock");
   if (!g.ok || !g.user) return { ok: false, error: purchaseRefusal(g) };
-  const r = await submitGateEntry(g.user, { id: String(req.id), modified: typeof req.modified === "string" ? req.modified : null });
+  const user = g.user;
+  // ERP merge review, 25 Nov 2026: through the View-as seam.
+  const w = await purchaseWrite(user, () => submitGateEntry(user, { id: String(req.id), modified: typeof req.modified === "string" ? req.modified : null }));
+  if (!w.done) return { ok: false, error: w.refusal };
+  const r = w.value;
   if (r.ok) refresh(r.value.id);
+  if (r.ok) notifyAfter("Gate Entry", r.value.id, { submitted: true }, user.email);
   return r;
 }
 
 export async function cancelGateEntryAction(req: { id: string; modified: string | null }): Promise<Saved> {
   const g = await purchaseGate("stock");
   if (!g.ok || !g.user) return { ok: false, error: purchaseRefusal(g) };
-  const r = await cancelGateEntry(g.user, { id: String(req.id), modified: typeof req.modified === "string" ? req.modified : null });
+  const user = g.user;
+  // ERP merge review, 25 Nov 2026: through the View-as seam.
+  const w = await purchaseWrite(user, () => cancelGateEntry(user, { id: String(req.id), modified: typeof req.modified === "string" ? req.modified : null }));
+  if (!w.done) return { ok: false, error: w.refusal };
+  const r = w.value;
   if (r.ok) refresh(r.value.id);
   return r;
 }
@@ -52,7 +73,11 @@ export async function cancelGateEntryAction(req: { id: string; modified: string 
 export async function deleteGateEntryAction(req: { id: string }): Promise<ActionResult<{ number: string }>> {
   const g = await purchaseGate("stock");
   if (!g.ok || !g.user) return { ok: false, error: purchaseRefusal(g) };
-  const r = await deleteGateEntry(g.user, { id: String(req.id) });
+  const user = g.user;
+  // ERP merge review, 25 Nov 2026: through the View-as seam.
+  const w = await purchaseWrite(user, () => deleteGateEntry(user, { id: String(req.id) }));
+  if (!w.done) return { ok: false, error: w.refusal };
+  const r = w.value;
   if (r.ok) refresh();
   return r;
 }

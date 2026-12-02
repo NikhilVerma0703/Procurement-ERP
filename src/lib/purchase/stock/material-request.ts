@@ -19,6 +19,7 @@
 //     Re-open change only the status (and the requested qty).
 // Server only.
 import "server-only";
+import { db } from "../server/db";
 import { Prisma } from "@prisma/client";
 import { dbDecimal, flt } from "../calc/pymath";
 import type { Doc } from "../doc/store";
@@ -41,6 +42,11 @@ const refuse = (message: string, field?: string): never => {
 };
 
 /** The item's values a row takes (get_item_details, as material_request.js asked for them). */
+/** The form's row lookup (doc-actions.ts rowDetailsAction): materialRequestRowDetails on the module's db; reads only. */
+export async function materialRequestItemDetails(row: Doc, parent: Doc): Promise<Doc> {
+  return materialRequestRowDetails(db, row, parent);
+}
+
 export async function materialRequestRowDetails(tx: Tx | typeof import("../server/db").db, row: Doc, parent: Doc): Promise<Doc> {
   const code = str(row.item_code);
   if (!code) return {};

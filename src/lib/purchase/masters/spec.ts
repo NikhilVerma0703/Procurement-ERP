@@ -28,6 +28,20 @@ export type FieldKind =
 
 export type When = (v: Values, isNew: boolean) => boolean;
 
+/**
+ * A line the form shows under a field, worked out from the values as they are typed (Frappe's
+ * set_description; India Compliance's GSTIN checks and "Status: Active"): an error in red, a status
+ * in its colour, or a muted hint, with an optional small button that sets a field (which runs the
+ * screen's trigger, as a Refresh does).
+ */
+export interface FieldNote {
+  text: string;
+  tone?: "error" | "muted" | "green" | "red" | "orange" | "gray";
+  /** A second, quieter part of the line ("updated 3 days ago"). */
+  aside?: string;
+  action?: { label: string; field: string; value: Value };
+}
+
 export interface FieldSpec {
   label: string;
   kind: FieldKind;
@@ -50,6 +64,10 @@ export interface FieldSpec {
   suggestions?: (v: Values) => readonly string[];
   /** A Data field's options: "Email" or "Phone" (Frappe checked their form on save). */
   format?: "Email" | "Phone";
+  /** Lines under the field from the values (see FieldNote). Never checked on save: the save checks for itself. */
+  note?: (v: Values) => FieldNote[];
+  /** A Select's options from the values (they replace `options` on the form; the save does not check them). */
+  optionsOf?: (v: Values) => readonly string[];
 }
 
 export interface ColumnSpec extends FieldSpec {

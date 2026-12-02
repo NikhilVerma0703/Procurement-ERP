@@ -14,7 +14,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "../server/db";
 import type { PurchaseUser } from "../server/current-user";
-import { deleteStoredPath, readStoredPath, writeStoredPath } from "../server/files";
+import { deleteStoredPath, storedPathExists, writeStoredPath } from "../server/files";
 import { cleanFileName, withSuffix } from "./attachment-names";
 import type { ActionResult } from "./form-schema";
 
@@ -33,17 +33,19 @@ async function storeFile(file: { name: string; bytes: Buffer; isPrivate: boolean
   let fileName = cleanFileName(file.name);
   let storagePath = `files/${folder}/${fileName}`;
   // The same bytes already stored, with the same privacy: point at them (Frappe's duplicate_file).
+  // Whether a place holds a file is asked of its row, never by reading the file (up to 10 MB each,
+  // out of the database or R2): a place's row always holds its file somewhere (scripts/0166).
   const same = await db.purchaseAttachment.findFirst({ where: { contentHash: hash, isPrivate: file.isPrivate, storagePath: { not: null } }, select: { fileName: true, storagePath: true } });
-  if (same?.storagePath && (await readStoredPath(same.storagePath))) {
+  if (same?.storagePath && (await storedPathExists(same.storagePath))) {
     storagePath = same.storagePath;
     fileName = same.fileName;
   } else {
-    const existing = await readStoredPath(storagePath);
+    const existing = await storedPathExists(storagePath);
     if (existing) {
       fileName = withSuffix(fileName, hash.slice(-6));
       storagePath = `files/${folder}/${fileName}`;
     }
-    if (!(await readStoredPath(storagePath))) await writeStoredPath(storagePath, file.bytes);
+    if (!(await storedPathExists(storagePath))) await writeStoredPath(storagePath, file.bytes);
   }
   const fileUrl = `${file.isPrivate ? "/private" : ""}/files/${fileName}`;
   return { hash, fileName, storagePath, fileUrl };

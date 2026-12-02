@@ -21,6 +21,7 @@
 // kept by batch or serial number are refused too (their ledger is not posted here yet). Server only.
 import "server-only";
 import { Prisma } from "@prisma/client";
+import { db as moduleDb } from "../server/db";
 import { flt } from "../calc/pymath";
 import type { Doc } from "../doc/store";
 import { stockEntryColumns, stockEntryDetailColumns } from "../migrate/stock-build";
@@ -64,6 +65,11 @@ function postingOf(doc: Doc): { date: string; time: string } {
 }
 
 /** stock_entry.get_item_details and get_warehouse_details: what a row's item and warehouse fill. */
+/** The form's row lookup (doc-actions.ts rowDetailsAction): stockEntryRowDetails on the module's db; reads only. */
+export async function stockEntryItemDetails(row: Doc, parent: Doc): Promise<Doc> {
+  return stockEntryRowDetails(moduleDb, row, parent);
+}
+
 export async function stockEntryRowDetails(db: Db, row: Doc, parent: Doc): Promise<Doc> {
   const code = str(row.item_code);
   if (!code) return {};

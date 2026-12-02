@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PrintScreen } from "@/components/purchase/print/PrintScreen";
 import { docNames, docTitle } from "@/lib/purchase/doc/list-data";
-import { screenBySegment } from "@/lib/purchase/doc/screens";
+import { printScreenBySegment as screenBySegment } from "@/lib/purchase/doc/screens";
 import { DOC_FORMAT_NAMES } from "@/lib/purchase/print/doc-print";
 import { PURCHASE_API_ROOT } from "@/lib/purchase/routes";
 import { purchasePageGate } from "@/lib/purchase/server/page";

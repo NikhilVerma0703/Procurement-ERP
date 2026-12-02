@@ -12,15 +12,18 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { COUNTRIES } from "@/lib/purchase/countries";
 import { siteToday } from "@/lib/purchase/format";
+import { mayCreateFromLink } from "@/lib/purchase/link-create";
+import { lookupAction } from "@/lib/purchase/lookup-access";
 import { purchaseGate, purchaseRefusal } from "@/lib/purchase/server/gate";
 import { db } from "@/lib/purchase/server/db";
 import { labelOf, PO_STATUS_KEYS } from "@/lib/purchase/orders/labels";
 import { financialYears } from "@/lib/purchase/stock/gate-entry-meta";
+import { factorFromTable, type UnitTableRow } from "@/lib/purchase/orders/unit-factors";
 
 export const dynamic = "force-dynamic";
 
 const LIMIT = 20;
-type Row = { value: string; description?: string | null };
+type Row = { value: string; description?: string | null; /** Listed before every unpinned row. */ pin?: boolean };
 interface Args {
   q: string;
   company: string | null;
@@ -41,7 +44,7 @@ const words = (q: string, field: string) => q.split(/\s+/).filter(Boolean).map((
  * required Payment Terms Template … it should be completely"): all 219 payment terms templates, the 206
  * payment terms and the buying terms and conditions, by name, the list scrolling — not the first 20.
  */
-const COMPLETE = new Set(["paymentTermsTemplate", "paymentTerm", "termsTemplate"]);
+const COMPLETE = new Set(["paymentTermsTemplate", "paymentTerm", "termsTemplate", "uom"]);
 const PURCHASE_TAX_ACCOUNT_TYPES = ["Tax", "Chargeable", "Income Account", "Expenses Included In Valuation"];
 
 /** Exact and leading matches first, as Frappe ranked them. */
@@ -55,7 +58,7 @@ function rank(rows: Row[], q: string, complete = false): Row[] {
     if (v.includes(s)) return 2;
     return 3;
   };
-  const sorted = rows.sort((a, b) => score(a) - score(b) || a.value.localeCompare(b.value));
+  const sorted = rows.sort((a, b) => Number(!!b.pin) - Number(!!a.pin) || score(a) - score(b) || a.value.localeCompare(b.value));
   return complete ? sorted : sorted.slice(0, LIMIT);
 }
 
@@ -157,9 +160,13 @@ const LOOKUPS: Record<string, (a: Args) => Promise<Row[]>> = {
       take: 60,
     })).map((p) => ({ value: p.code, description: p.currency })),
 
-  warehouse: async ({ q, company }) =>
+  warehouse: async ({ q, company, extra }) =>
     (await db.purchaseWarehouse.findMany({
-      where: { disabled: false, isGroup: false, ...companyFilter(company), ...(q ? { OR: [{ code: has(q) }, { warehouseName: has(q) }] } : {}) },
+      where: {
+        disabled: false, isGroup: false, ...companyFilter(company), ...(q ? { OR: [{ code: has(q) }, { warehouseName: has(q) }] } : {}),
+        // warehouse.js: Default In-Transit Warehouse is a Transit warehouse.
+        ...(extra("type") ? { legacy: { path: ["warehouse_type"], equals: extra("type")! } } : {}),
+      },
       select: { code: true },
       take: 60,
     })).map((w) => ({ value: w.code })),
@@ -294,7 +301,12 @@ const LOOKUPS: Record<string, (a: Args) => Promise<Row[]>> = {
   // Any item (search_link over Item); "variants=0" leaves out templates (item_price.js).
   stdItem: async ({ q, extra }) =>
     (await db.purchaseItem.findMany({
-      where: { disabled: false, ...(extra("variants") === "0" ? { hasVariants: false } : {}), ...(q ? { OR: [{ code: has(q) }, { itemName: has(q) }, { description: has(q) }] } : {}) },
+      where: {
+        disabled: false, ...(extra("variants") === "0" ? { hasVariants: false } : {}), ...(extra("templates") === "1" ? { hasVariants: true } : {}),
+        // batch.js / serial_no.js: stock items with batches / with serial numbers.
+        ...(extra("stock") === "1" ? { isStockItem: true } : {}), ...(extra("batch") === "1" ? { hasBatchNo: true } : {}), ...(extra("serial") === "1" ? { hasSerialNo: true } : {}),
+        ...(q ? { OR: [{ code: has(q) }, { itemName: has(q) }, { description: has(q) }] } : {}),
+      },
       select: { code: true, itemName: true, itemGroup: { select: { code: true } } },
       take: 60,
       orderBy: { code: "asc" },
@@ -343,8 +355,95 @@ const LOOKUPS: Record<string, (a: Args) => Promise<Row[]>> = {
       orderBy: { code: "asc" },
     })).map((g) => ({ value: g.code })),
 
+  // warehouse.js set_query: a Parent Warehouse is a group of the warehouse's company, never the warehouse itself.
+  parentWarehouse: async ({ q, company, extra }) =>
+    (await db.purchaseWarehouse.findMany({
+      where: { isGroup: true, ...companyFilter(company), ...(extra("exclude") ? { code: { not: extra("exclude")! } } : {}), ...(q ? { OR: [{ code: has(q) }, { warehouseName: has(q) }] } : {}) },
+      select: { code: true },
+      take: 60,
+      orderBy: { code: "asc" },
+    })).map((w) => ({ value: w.code })),
+
+  // The Stock masters kept whole in purchase_documents (doc/screens-stock.ts, loaded by scripts/0180).
+  brand: async ({ q }) => docNames("Brand", q),
+  uomCategory: async ({ q }) => docNames("UOM Category", q),
+  warehouseType: async ({ q }) => docNames("Warehouse Type", q),
+
+  // Supplier Group's Parent Supplier Group (supplier_group.js): groups only, not the group itself (the final Buying
+  // audit, 30-11-2026).
+  parentSupplierGroup: async ({ q, extra }) =>
+    (await db.purchaseSupplierGroup.findMany({
+      where: { isGroup: true, ...(extra("exclude") ? { code: { not: extra("exclude")! } } : {}), ...(q ? { AND: [{ code: has(q) }] } : {}) },
+      select: { code: true },
+      take: 60,
+      orderBy: { code: "asc" },
+    })).map((g) => ({ value: g.code })),
+
   stockEntryType: async ({ q }) =>
     (await db.purchaseStockEntryType.findMany({ where: q ? { code: has(q) } : {}, select: { code: true }, take: 60, orderBy: { code: "asc" } })).map((t) => ({ value: t.code })),
+
+  // --- The Tools card (final audit, 30-11-2026; stock/tool-form.ts). ---
+  // A Landed Cost Voucher's receipt document (landed_cost_voucher.js): a submitted Purchase Receipt of the company.
+  submittedReceipt: async ({ q, company }) =>
+    (await db.purchaseReceipt.findMany({
+      where: { docStatus: "SUBMITTED", ...(company ? { companyCode: company } : {}), ...(q ? { OR: [{ number: has(q) }, { supplierCode: has(q) }, { title: has(q) }] } : {}) },
+      select: { number: true, supplierCode: true, postingDate: true },
+      orderBy: { postingDate: "desc" },
+      take: 60,
+    })).map((r) => ({ value: r.number, description: [r.supplierCode, r.postingDate.toISOString().slice(0, 10)].join(", ") })),
+
+  // A Quality Inspection's Reference Name: a Purchase Receipt or Stock Entry not cancelled.
+  qiReference: async ({ q, extra }) => {
+    if (extra("doctype") === "Stock Entry") {
+      return (await db.purchaseStockEntry.findMany({
+        where: { docStatus: { not: "CANCELLED" }, ...(q ? { number: has(q) } : {}) }, select: { number: true, purpose: true }, orderBy: { number: "desc" }, take: 60,
+      })).map((e) => ({ value: e.number, description: e.purpose }));
+    }
+    if (extra("doctype") !== "Purchase Receipt") return [];
+    return (await db.purchaseReceipt.findMany({
+      where: { docStatus: { not: "CANCELLED" }, ...(q ? { OR: [{ number: has(q) }, { supplierCode: has(q) }] } : {}) },
+      select: { number: true, supplierCode: true, postingDate: true }, orderBy: { postingDate: "desc" }, take: 60,
+    })).map((r) => ({ value: r.number, description: [r.supplierCode, r.postingDate.toISOString().slice(0, 10)].join(", ") }));
+  },
+
+  // quality_inspection.py item_query: the reference's rows still without an inspection (a receipt's: items
+  // inspected before purchase; a Stock Entry's: rows with no source warehouse).
+  qiItem: async ({ q, extra }) => {
+    const parent = extra("parent") ?? "";
+    const like = `%${q}%`;
+    const rows =
+      extra("doctype") === "Stock Entry"
+        ? await db.$queryRaw<{ code: string }[]>`
+            SELECT DISTINCT d.item_code AS code FROM purchase_stock_entry_details d JOIN purchase_stock_entries e ON e.id = d.entry_id
+            WHERE e.number = ${parent} AND e.doc_status <> 'Cancelled' AND d.item_code ILIKE ${like} AND COALESCE(d.legacy->>'quality_inspection', '') = ''
+              AND COALESCE(d.legacy->>'s_warehouse', '') = '' ORDER BY 1 LIMIT 60`
+        : await db.$queryRaw<{ code: string }[]>`
+            SELECT DISTINCT ri.item_code AS code FROM purchase_receipt_items ri JOIN purchase_receipts r ON r.id = ri.receipt_id
+            WHERE r.number = ${parent} AND r.doc_status <> 'Cancelled' AND ri.item_code ILIKE ${like} AND COALESCE(ri.quality_inspection, '') = ''
+              AND (${extra("inspection_type") ?? ""} = 'In Process' OR ri.item_code IN (SELECT code FROM purchase_items WHERE legacy->>'inspection_required_before_purchase' = '1'))
+            ORDER BY 1 LIMIT 60`;
+    return rows.map((r) => ({ value: r.code }));
+  },
+
+  // A receipt row's Quality Inspection (quality_inspection.py quality_inspection_query): submitted, of this item,
+  // naming this receipt or none.
+  receiptRowInspection: async ({ q, item, extra }) =>
+    (await db.purchaseQualityInspection.findMany({
+      where: { docStatus: "SUBMITTED", referenceName: { in: [extra("parent") ?? "", ""] }, ...(item ? { itemCode: item } : {}), ...(q ? { number: has(q) } : {}) },
+      select: { number: true, status: true }, orderBy: { number: "desc" }, take: 60,
+    })).map((r) => ({ value: r.number, description: r.status })),
+
+  // Product Bundle (a Material Request's Get Items From › Product Bundle).
+  productBundle: async ({ q }) =>
+    (await db.purchaseDocument.findMany({
+      where: { doctype: "Product Bundle", ...(q ? { erpnextName: has(q) } : {}) }, select: { erpnextName: true }, orderBy: { erpnextName: "asc" }, take: 60,
+    })).map((t) => ({ value: t.erpnextName })),
+
+  // Quality Inspection Template (search_link over the templates made here).
+  qiTemplate: async ({ q }) =>
+    (await db.purchaseDocument.findMany({
+      where: { doctype: "Quality Inspection Template", ...(q ? { erpnextName: has(q) } : {}) }, select: { erpnextName: true }, orderBy: { erpnextName: "asc" }, take: 60,
+    })).map((t) => ({ value: t.erpnextName })),
 
   // An Account (search_link): the company's, not groups.
   account: async ({ q, company }) =>
@@ -354,17 +453,32 @@ const LOOKUPS: Record<string, (a: Args) => Promise<Row[]>> = {
       take: 60,
     })).map((a) => ({ value: a.code })),
 
-  // get_item_uom_query: the item's stock UOM and the UOMs of its conversion table.
+  // get_item_uom_query: the item's stock UOM and the UOMs of its conversion table, first; then EVERY other
+  // enabled unit (owner, 1 Dec 2026: "give access to add units … give all units access to add"), each with its
+  // factor when the units table knows it (orders/masters.ts uomFactor), else "set the factor".
   uom: async ({ q, item }) => {
-    if (!item) {
-      return (await db.purchaseUom.findMany({ where: { enabled: true, ...(q ? { name: has(q) } : {}) }, select: { name: true }, take: 60 })).map((u) => ({ value: u.name }));
-    }
+    const all = (await db.purchaseUom.findMany({ where: { enabled: true, ...(q ? { name: has(q) } : {}) }, select: { name: true }, orderBy: { name: "asc" } })).map((u) => u.name);
+    if (!item) return all.map((u) => ({ value: u }));
     const i = await db.purchaseItem.findUnique({ where: { code: item }, select: { stockUom: true, uomConversions: { select: { uom: true, conversionFactor: true } } } });
-    if (!i) return [];
-    const rows: Row[] = [{ value: i.stockUom, description: "1" }, ...i.uomConversions.filter((c) => c.uom !== i.stockUom).map((c) => ({ value: c.uom, description: String(Number(c.conversionFactor)) }))];
-    return rows.filter((r) => !q || r.value.toLowerCase().includes(q.toLowerCase()));
+    if (!i) return all.map((u) => ({ value: u }));
+    const own: Row[] = [{ value: i.stockUom, description: "1", pin: true }, ...i.uomConversions.filter((c) => c.uom !== i.stockUom).map((c) => ({ value: c.uom, description: String(Number(c.conversionFactor)), pin: true }))]
+      .filter((r) => !q || r.value.toLowerCase().includes(q.toLowerCase()));
+    const ownNames = new Set([i.stockUom, ...i.uomConversions.map((c) => c.uom)]);
+    const table = (await db.purchaseDocument.findMany({ where: { doctype: "UOM Conversion Factor" }, select: { legacy: true } }))
+      .map((r) => (r.legacy ?? {}) as UnitTableRow);
+    const others: Row[] = all.filter((u) => !ownNames.has(u)).map((u) => {
+      const f = factorFromTable(table, u, i.stockUom);
+      return { value: u, description: f != null ? `${f} (from the units table)` : `Not on this item: set its conversion factor to ${i.stockUom}` };
+    });
+    return [...own, ...others];
   },
 };
+
+/** Records of a DocType kept in purchase_documents, by name. */
+async function docNames(doctype: string, q: string): Promise<Row[]> {
+  const rows = await db.purchaseDocument.findMany({ where: { doctype, ...(q ? { erpnextName: has(q) } : {}) }, select: { erpnextName: true }, take: 60, orderBy: { erpnextName: "asc" } });
+  return rows.map((r) => ({ value: r.erpnextName }));
+}
 
 async function addresses(q: string, link: Prisma.PurchaseAddressLinkWhereInput | null): Promise<Row[]> {
   if (!link) return [];
@@ -389,9 +503,12 @@ async function contacts(q: string, link: Prisma.PurchaseContactLinkWhereInput | 
 }
 
 export async function GET(req: NextRequest) {
-  const g = await purchaseGate("view");
-  if (!g.ok) return NextResponse.json({ error: purchaseRefusal(g) }, { status: g.status });
   const sp = req.nextUrl.searchParams;
+  // ERP merge review, 25 Nov 2026: the Stock forms' lookups (gate entries, batches, stock entry
+  // types, their pickers) need the "stock" action, so a buyer cannot list the Stock module's records
+  // here; every other type keeps "view" (lib/purchase/lookup-access.ts).
+  const g = await purchaseGate(lookupAction(sp.get("type") ?? ""));
+  if (!g.ok) return NextResponse.json({ error: purchaseRefusal(g) }, { status: g.status });
   const lookup = LOOKUPS[sp.get("type") ?? ""];
   if (!lookup || !Object.prototype.hasOwnProperty.call(LOOKUPS, sp.get("type") ?? "")) {
     return NextResponse.json({ error: "Unknown lookup" }, { status: 400 });
@@ -401,5 +518,9 @@ export async function GET(req: NextRequest) {
     q, company: sp.get("company"), supplier: sp.get("supplier"), customer: sp.get("customer"), item: sp.get("item"), attribute: sp.get("attribute"),
     extra: (key) => (sp.get(key) ?? "").slice(0, 140) || null,
   });
-  return NextResponse.json({ results: rank(rows, q, COMPLETE.has(sp.get("type") ?? "")) });
+  // `all=1`: the whole search (up to its own limit), for the Advanced Search dialog's pages of 20.
+  // `create`: may this user make a new record from this link (its "+ Create a new …" entry,
+  // lib/purchase/link-create.ts)? Asked of the page's own gate, never sent for a type without a page.
+  const type = sp.get("type") ?? "";
+  return NextResponse.json({ results: rank(rows, q, COMPLETE.has(type) || sp.get("all") === "1"), create: mayCreateFromLink(g.user, type) });
 }

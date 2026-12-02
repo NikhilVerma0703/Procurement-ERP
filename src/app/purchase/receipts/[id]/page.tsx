@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Printer } from "lucide-react";
 import { OrderFooter } from "@/components/purchase/activity/OrderFooter";
 import { RecordSidebarServer, WithFormSidebar } from "@/components/purchase/collab/RecordSidebarServer";
 import { ReceiptMenus } from "@/components/purchase/stock/ReceiptMenus";
+import { ReceiptCancelledActions } from "@/components/purchase/stock/ReceiptCancelledActions";
 import { purchaseCan } from "@/lib/purchase/access";
 import { RECEIPT_SCREEN } from "@/lib/purchase/doc/screens";
 import { Connections } from "@/components/purchase/doc/Connections";
@@ -128,6 +129,15 @@ export default async function PurchaseReceiptPage({ params }: { params: Promise<
             )}
             {navigation}
             {receipt.docStatus === "SUBMITTED" && <ReceiptCancelButton id={receipt.id} number={receipt.number} modified={String(doc.modified ?? "")} />}
+            {receipt.docStatus === "CANCELLED" && (
+              <ReceiptCancelledActions
+                id={receipt.id}
+                number={receipt.number}
+                amended={Boolean(await db.purchaseReceipt.findFirst({ where: { amendedFromId: receipt.id }, select: { id: true } }))}
+                canWrite={purchaseCan(gate.user, "stock")}
+                doc={doc}
+              />
+            )}
           </>
         }
       />

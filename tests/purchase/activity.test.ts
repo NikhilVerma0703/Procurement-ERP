@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { purchaseCan } from "@/lib/purchase/access";
 import { timeAgo } from "@/lib/purchase/format";
 import { defaultEmailSubject, isEmailAddress, splitAddresses } from "@/lib/purchase/notify/compose";
-import { dueNotifications, NOTIFICATIONS, recipientsFor, type NotifyContext } from "@/lib/purchase/notify/notifications";
+import { contextOf, dueRules, eventsOf, frappeDoc, recipientsFor, render, type NotifySettings } from "@/lib/purchase/notify/engine";
+import { NOTIFY_RULES } from "@/lib/purchase/notify/rules";
 import { cleanFileName, withSuffix } from "@/lib/purchase/orders/attachment-names";
 import { buildTimeline, timelineValue, versionLines, type Run, type TimelineEvent } from "@/lib/purchase/orders/timeline";
 
@@ -194,37 +195,38 @@ describe("email from a PO", () => {
   });
 });
 
+// Since 30 Nov 2026 the PO's three are three of the sixteen (lib/purchase/notify/rules.ts; the whole suite is
+// tests/purchase/notifications.test.ts). Their recipients by role come from the admin's role map, not from the
+// old site's role holders (purchase_users.roles); "Supplier" is one of those roles (12 internal staff on the old site).
 describe("the old site's notifications", () => {
-  const ctx = (o: Partial<NotifyContext> = {}): NotifyContext => ({ number: "PUR-ORD/25-26/09999", workflowState: "Created", owner: "maker@example.com", contactEmail: null, ...o });
-  const users = [
-    { email: "stores@example.com", enabled: true, roles: ["Store Head", "Admin"] },
-    { email: "head@example.com", enabled: true, roles: ["Purchase Head"] },
-    { email: "gone@example.com", enabled: false, roles: ["Admin"] },
-    { email: "supplierrole@example.com", enabled: true, roles: ["Supplier"] },
-    { email: "admin@example.com", enabled: true, roles: ["Admin"] },
-  ];
+  const PO = NOTIFY_RULES.filter((r) => r.doctype === "Purchase Order");
+  const settings: NotifySettings = {
+    rules: Object.fromEntries(PO.map((r) => [r.key, true])),
+    roles: { "Store Head": ["stores@example.com"], Admin: ["stores@example.com"], "Purchase Head": ["head@example.com"] },
+  };
+  const ctx = (workflow_state: string) => contextOf(frappeDoc("Purchase Order", { name: "PUR-ORD/25-26/09999", workflow_state }));
 
   it("are the three the old site had, with their texts", () => {
-    expect(NOTIFICATIONS.map((n) => [n.name, n.subject("X"), n.message("X")])).toEqual([
-      ["Purchase Order {{doc.name}} Is Save", "Purchase Order X Is Created", "New Purchase Order X Is Created"],
-      ["Purchase Order {{doc.name}} Is Submit", "Purchase Order X Is Submit", "New Purchase Order X Is Submit"],
-      ["Purchase order approved", "Purchase Order X has been approved", "Purchase order is approved"],
+    expect(PO.map((n) => [n.name, render(n, ctx("Created")).subject, render(n, ctx("Created")).html])).toEqual([
+      ["Purchase Order {{doc.name}} Is Save", "Purchase Order PUR-ORD/25-26/09999 Is Created", "New Purchase Order PUR-ORD/25-26/09999 Is Created"],
+      ["Purchase Order {{doc.name}} Is Submit", "Purchase Order PUR-ORD/25-26/09999 Is Submit", "New Purchase Order PUR-ORD/25-26/09999 Is Submit"],
+      ["Purchase order approved", "Purchase Order PUR-ORD/25-26/09999 has been approved", "Purchase order is approved"],
     ]);
   });
 
-  it("a new PO sends Is Save; an approval sends the other two; a rejection none", () => {
-    expect(dueNotifications("New", ctx()).map((n) => n.name)).toEqual(["Purchase Order {{doc.name}} Is Save"]);
-    expect(dueNotifications("Submit", ctx({ workflowState: "Approved" })).map((n) => n.name)).toEqual(["Purchase Order {{doc.name}} Is Submit", "Purchase order approved"]);
-    expect(dueNotifications("Submit", ctx({ workflowState: "Rejected" }))).toEqual([]);
+  it("a new PO is due Is Save; an approval the other two (their conditions then judge the workflow state)", () => {
+    expect(dueRules("Purchase Order", eventsOf({ isNew: true }), settings).map((n) => n.name)).toEqual(["Purchase Order {{doc.name}} Is Save"]);
+    expect(dueRules("Purchase Order", eventsOf({ isNew: false, submitted: true }), settings).map((n) => n.name)).toEqual(["Purchase Order {{doc.name}} Is Submit", "Purchase order approved"]);
+    expect(dueRules("Purchase Order", eventsOf({ isNew: true }), { rules: {}, roles: settings.roles })).toEqual([]);
   });
 
-  it("go to enabled users holding the roles, each once, never the Administrator's placeholder", () => {
-    const [isSave] = dueNotifications("New", ctx());
-    expect(recipientsFor(isSave, ctx(), users)).toEqual(["stores@example.com", "head@example.com"]);
-    const [isSubmit, approved] = dueNotifications("Submit", ctx({ workflowState: "Approved" }));
-    expect(recipientsFor(isSubmit, ctx(), users)).toEqual(["stores@example.com", "head@example.com", "supplierrole@example.com"]);
+  it("go to the mapped addresses, each once, never the Administrator's placeholder", () => {
+    const [isSave] = dueRules("Purchase Order", ["New"], settings);
+    expect(recipientsFor(isSave, ctx("Created"), { settings }).to).toEqual(["stores@example.com", "head@example.com"]);
+    const [isSubmit, approved] = dueRules("Purchase Order", ["Submit"], settings);
+    expect(recipientsFor(isSubmit, ctx("Approved"), { settings }).to).toEqual(["stores@example.com", "head@example.com"]);
     // Its creator and the supplier's contact, when they are email addresses.
-    expect(recipientsFor(approved, ctx({ contactEmail: "sales@supplier.example" }), users)).toEqual(["maker@example.com", "sales@supplier.example"]);
-    expect(recipientsFor(approved, ctx({ owner: "Administrator", contactEmail: "" }), users)).toEqual([]);
+    expect(recipientsFor(approved, ctx("Approved"), { settings, owner: "maker@example.com", contactEmail: "sales@supplier.example" }).to).toEqual(["maker@example.com", "sales@supplier.example"]);
+    expect(recipientsFor(approved, ctx("Approved"), { settings, owner: "Administrator", contactEmail: "" }).to).toEqual([]);
   });
 });

@@ -527,6 +527,9 @@ model PurchaseSupplierGroup {
   code       String  @unique
   parentCode String? @map("parent_code")
   isGroup    Boolean @default(false) @map("is_group")
+  /// The group's old row (scripts/0178, the final Buying audit of 30 Nov 2026): the Supplier Group screen is the
+  /// generic one (src/lib/purchase/doc), which keeps each record's row here. NULL only before 0178 has run.
+  legacy     Json?
 
   suppliers PurchaseSupplier[]
 
@@ -1482,19 +1485,19 @@ model PurchaseLike {
 /// Frappe's ToDo for a record (Assign To, owner 26-11-2026): who it is assigned to, by whom, and its state.
 /// Open while assigned; Closed when the assignee marked it done; Cancelled when the assignment was removed.
 model PurchaseAssignment {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   doctype     String
-  recordId    String   @map("record_id")
+  recordId    String    @map("record_id")
   /// The record's name as the list shows it (PUR-ORD/26-27/02563), for messages and the timeline.
-  recordName  String   @map("record_name")
-  allocatedTo String   @map("allocated_to")
-  assignedBy  String   @map("assigned_by")
+  recordName  String    @map("record_name")
+  allocatedTo String    @map("allocated_to")
+  assignedBy  String    @map("assigned_by")
   description String?
-  priority    String   @default("Medium")
-  status      String   @default("Open")
+  priority    String    @default("Medium")
+  status      String    @default("Open")
   date        DateTime? @db.Date
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
 
   @@index([doctype, recordId])
   @@index([allocatedTo, status])
@@ -2808,6 +2811,84 @@ model PurchaseDocumentRename {
   @@map("purchase_document_renames")
 }
 
+/// One GSTIN as India Compliance kept it on the old site (scripts/0177; docs/purchase/16): the GSTIN
+/// doctype's status, registration and cancellation dates (shown under GSTIN on the supplier and address
+/// forms, checked against a draft PO's date, fetched again after 30 days), and the last answer of the
+/// GSTIN lookup (the portal's taxpayer record, from Appyflow) with when it came (used again for 7 days). The code (src/lib/purchase/gst-api/
+/// store.ts) reaches it by raw SQL and works without it. No foreign key: a GSTIN is kept whatever
+/// carries it.
+model PurchaseGstin {
+  gstin            String    @id
+  status           String?
+  registrationDate DateTime? @map("registration_date") @db.Date
+  cancelledDate    DateTime? @map("cancelled_date") @db.Date
+  isBlocked        Boolean   @default(false) @map("is_blocked")
+  lastUpdatedOn    DateTime? @map("last_updated_on")
+  info             Json?
+  infoFetchedAt    DateTime? @map("info_fetched_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @map("updated_at")
+
+  @@index([status])
+  @@map("purchase_gstins")
+}
+
+/// A record of a Stock DocType the old site never used — Product Bundle, Shipping Rule, Pricing Rule,
+/// Item Alternative, Item Manufacturer, Customs Tariff Number, Pick List, Delivery Trip (owner,
+/// 24-11-2026: "make all these remainings"): the record and its child rows as the old row would
+/// have held them, in `legacy` (doc/screens.ts, doc/doc-save.ts). Each DocType keeps its own names.
+model PurchaseDocument {
+  id          String   @id @default(cuid())
+  doctype     String
+  /// The record's ERPNext name (its DocType's naming: a field, a series or a hash).
+  erpnextName String   @map("erpnext_name")
+  /// Frappe's docstatus: 0 draft, 1 submitted, 2 cancelled.
+  docStatus   Int      @default(0) @map("doc_status")
+  legacy      Json
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdBy   String?  @map("created_by")
+  updatedBy   String?  @map("updated_by")
+
+  @@unique([doctype, erpnextName])
+  @@map("purchase_documents")
+}
+
+/// The module's own settings, key → JSON (scripts/0184; owner, 30-11-2026). "notifications": the old site's
+/// e-mail notifications' switches and what each old role (Store Head, Purchase Head, …) stands for here
+/// (lib/purchase/notify/settings.ts reads and writes it, alone). Kept on a reload (migrate/load.ts KEEP_ON_RELOAD).
+model PurchaseSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("purchase_settings")
+}
+
+/// One sending of one old-site notification for one record, or one look at a watched value (scripts/0184;
+/// lib/purchase/notify/dispatch.ts). The unique key is claimed before the mail goes, so an event is never
+/// mailed twice. status: Claimed, Sent, Not Sent, Error, Seen (a Value Change rule's look). Kept on a reload.
+model PurchaseNotificationLog {
+  id         String   @id @default(cuid())
+  rule       String
+  doctype    String
+  docName    String   @map("doc_name")
+  eventKey   String   @map("event_key")
+  /// A Value Change rule's watched value at this look.
+  value      String?
+  status     String
+  recipients String?
+  subject    String?
+  error      String?
+  byEmail    String?  @map("by_email")
+  at         DateTime @default(now())
+
+  @@unique([rule, doctype, docName, eventKey])
+  @@index([at])
+  @@map("purchase_notification_log")
+}
+
 // STANDALONE ONLY: sign-in accounts of the standalone app (plan §3 "Logins in
 // standalone"). At the merge the Main ERP's users and roles take over and this
 // table is not carried across (docs/05-list-screen.md). The import never
@@ -2841,25 +2922,4 @@ model PurchaseLogin {
   updatedAt    DateTime          @updatedAt @map("updated_at")
 
   @@map("purchase_logins")
-}
-
-/// A record of a Stock DocType the old site never used — Product Bundle, Shipping Rule, Pricing Rule,
-/// Item Alternative, Item Manufacturer, Customs Tariff Number, Pick List, Delivery Trip (owner,
-/// 24-11-2026: "make all these remainings"): the record and its child rows as the old row would
-/// have held them, in `legacy` (doc/screens.ts, doc/doc-save.ts). Each DocType keeps its own names.
-model PurchaseDocument {
-  id          String   @id @default(cuid())
-  doctype     String
-  /// The record's ERPNext name (its DocType's naming: a field, a series or a hash).
-  erpnextName String   @map("erpnext_name")
-  /// Frappe's docstatus: 0 draft, 1 submitted, 2 cancelled.
-  docStatus   Int      @default(0) @map("doc_status")
-  legacy      Json
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-  createdBy   String?  @map("created_by")
-  updatedBy   String?  @map("updated_by")
-
-  @@unique([doctype, erpnextName])
-  @@map("purchase_documents")
 }

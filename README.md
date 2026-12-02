@@ -27,6 +27,13 @@ Forms use react-hook-form + zod, notices use sonner, and icons come from lucide-
 - **Step 9** (acceptance and merge readiness) in progress — the merge guide and the module's SQL script for the Main
   ERP [docs/10-merge-guide.md](docs/10-merge-guide.md); the acceptance checklist, sign-off and open decisions
   [docs/11-acceptance.md](docs/11-acceptance.md). Waiting on the acceptance run with the Procurement Manager.
+- **Phase II and the final pass** (Buying + Stock, merged into the Main ERP): [docs/12](docs/12-phase-2-buying-and-stock.md)–[15](docs/15-replication-checklist.md),
+  and the final pass of 30-11-2026 as built in the Main ERP: "+ Create a new …" on every link field
+  [docs/16-create-new-links.md](docs/16-create-new-links.md), GSTIN validation and auto-fill
+  [docs/16-gstin-autofill.md](docs/16-gstin-autofill.md), the sixteen e-mail notifications
+  [docs/16-notifications.md](docs/16-notifications.md), and the audits of Buying, Stock masters and Stock
+  transactions ([buying](docs/16-final-audit-buying.md), [stock masters](docs/16-final-audit-stock-masters.md),
+  [stock transactions](docs/16-final-audit-stock-transactions.md)).
 
 ## Commands
 

@@ -19,6 +19,17 @@ export async function readStoredFile(url: string): Promise<Buffer | null> {
   return path ? readStoredPath(path) : null;
 }
 
+/** A stored file as its row holds it: the bytes, the R2 key (the Main ERP's file store; never set here), and its size. */
+export type StoredPurchaseFile = { key: string | null; bytes: Uint8Array | null; sizeBytes: number };
+
+/** A place's row by the old-site URL ("/files/x.png", "/private/files/x.pdf"); null when there is no file there. */
+export async function storedUrlFile(url: string): Promise<StoredPurchaseFile | null> {
+  const path = storePathOfUrl(url);
+  if (!path) return null;
+  const f = await db.purchaseFile.findUnique({ where: { path }, select: { bytes: true, sizeBytes: true } });
+  return f ? { key: null, bytes: f.bytes, sizeBytes: f.sizeBytes } : null;
+}
+
 /** A file's bytes by its place in the store (an attachment's storagePath); null when it is not there. */
 export async function readStoredPath(relative: string): Promise<Buffer | null> {
   const path = safeStorePath(relative);

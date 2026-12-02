@@ -7,6 +7,7 @@ import { newItemValues } from "@/lib/purchase/masters/item/spec";
 import { variantDraft } from "@/lib/purchase/masters/item/server";
 import { masterPath, PURCHASE_PATHS } from "@/lib/purchase/routes";
 import { purchasePageGate } from "@/lib/purchase/server/page";
+import { routeOptions } from "@/lib/purchase/link-create";
 import { saveItemAction } from "../actions";
 
 export const metadata: Metadata = { title: "New Item" };
@@ -21,7 +22,9 @@ export default async function NewItemPage({ searchParams }: { searchParams: Prom
   }
   const sp = await searchParams;
   const template = typeof sp.template === "string" ? sp.template : null;
-  if (!template) return <MasterScreen master="items" isNew initial={newItemValues()} title="New Item" editable save={saveItemAction.bind(null, null, null)} />;
+  // Opened from a link field's "+ Create a new Item": the typed text as the Item Code (Frappe's name_field),
+  // and what the field lists (a service item, an item not kept in stock).
+  if (!template) return <MasterScreen master="items" isNew initial={{ ...newItemValues(), ...routeOptions(sp, { item_code: "text", service_item: "check", is_stock_item: "check" }) }} title="New Item" editable save={saveItemAction.bind(null, null, null)} />;
 
   const args: Record<string, string> = {};
   for (const [k, v] of Object.entries(sp)) if (k.startsWith("attr:") && typeof v === "string" && v) args[k.slice(5)] = v.slice(0, 140);

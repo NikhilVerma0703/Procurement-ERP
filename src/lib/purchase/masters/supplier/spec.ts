@@ -8,6 +8,8 @@
 //   transporter), Reverse Charge Applicable (0), the Accounting tab (Party Accounts; no
 //   accounting here), and the Settings tab's two purchase-invoice checks (no invoices here).
 // The Dashboard tab shows the supplier's Purchase Orders (the one connection this module has).
+import { addressByPincode, gstinLookupable, partyTypeFromPan, type GstinAddress, type GstinInfo } from "../../gst-api/rules";
+import { addressLabel, addressRows, GST_KEYS, gstinNotes, keptAddresses, panNotes } from "../../gst-api/notes";
 import { GST_CATEGORIES, guessGstCategory, INDIAN_STATES, PAN_NUMBER } from "../../gstin";
 import type { MasterSpec, Values } from "../spec";
 
@@ -30,8 +32,9 @@ export const supplierSpec: MasterSpec = {
     tax_id: { label: "Tax ID", kind: "data" },
     tax_category: { label: "Tax Category", kind: "link", link: "taxCategory" },
     tax_withholding_category: { label: "Tax Withholding Category", kind: "link", link: "taxWithholdingCategory" },
-    gstin: { label: "GSTIN / UIN", kind: "data" },
-    pan: { label: "PAN", kind: "data" },
+    // India Compliance's party.js: the GSTIN checked as typed, its kept status under it (with Refresh).
+    gstin: { label: "GSTIN / UIN", kind: "data", note: (v) => gstinNotes(v, { autofill: false }) },
+    pan: { label: "PAN", kind: "data", note: panNotes },
     gst_category: { label: "GST Category", kind: "select", options: GST_CATEGORIES, required: true },
 
     // supplier.js: the primary contact and address are the supplier's own (set_query on doc.name).
@@ -103,22 +106,35 @@ export const supplierIndicator = (s: { onHold: boolean; disabled: boolean }) =>
       : ({ label: "Enabled", colour: "blue" } as const);
 
 /**
- * "Add Supplier" on the old list opened India Compliance's quick entry (PartyQuickEntryForm), and
- * nearly every supplier was made there: 545 of the 561 with a primary address got it in the same
- * second as the supplier. Its fields, in its order: GSTIN, the supplier's mandatory fields, then
- * Primary Contact Details and Primary Address Details, which become the supplier's primary
- * contact and address. Its Country is the supplier's own Country field as well as the address's.
+ * The Supplier Creation page (/purchase/suppliers/new; the owner, 30-11-2026: "When clicking + Create New
+ * Supplier, either from the Supplier dropdown or the Supplier section, a separate Supplier Creation page
+ * should open"): India Compliance's quick entry (PartyQuickEntryForm), which made nearly every supplier
+ * on the old site — 545 of the 561 with a primary address got it in the same second as the supplier — laid
+ * out as a page. Its fields, in its order: GSTIN, the supplier's mandatory fields (and PAN, which the
+ * GSTIN fills), then Primary Contact Details and Primary Address Details, which become the supplier's
+ * primary contact and address. Its Country is the supplier's own Country field as well as the address's.
+ * With the GSTIN lookup set up, a GSTIN fills the name, GST Category, PAN, Supplier Type, status and the
+ * registered (permanent) address; with more than one address, "Address from GSTIN" picks another, as
+ * changing the Postal Code did. Everything stays editable until Save.
  */
 export const supplierQuickSpec: MasterSpec = {
   doctype: "Supplier",
   fields: {
-    gstin: supplierSpec.fields.gstin,
+    gstin: { label: "GSTIN / UIN", kind: "data", note: (v) => gstinNotes(v, { autofill: true }) },
     supplier_name: supplierSpec.fields.supplier_name,
     supplier_group: supplierSpec.fields.supplier_group,
     supplier_type: supplierSpec.fields.supplier_type,
     gst_category: supplierSpec.fields.gst_category,
+    pan: supplierSpec.fields.pan,
     qe_email_id: { label: "Email ID", kind: "data", format: "Email" },
     qe_mobile_no: { label: "Mobile Number", kind: "data", format: "Phone" },
+    qe_gstin_address: {
+      label: "Address from GSTIN",
+      kind: "select",
+      optionsOf: (v) => keptAddresses(v).map(addressLabel),
+      showIf: (v) => keptAddresses(v).length > 1,
+      description: "The GSTIN has more than one address: pick one to fill the address below.",
+    },
     qe_is_primary_address: { label: "Preferred Billing Address", kind: "check" },
     qe_pincode: { label: "Postal Code", kind: "data" },
     qe_address_line1: { label: "Address Line 1", kind: "data" },
@@ -132,12 +148,12 @@ export const supplierQuickSpec: MasterSpec = {
     {
       label: "Details",
       sections: [
-        { columns: [["gstin", "supplier_name", "supplier_group", "supplier_type", "gst_category"]] },
+        { columns: [["gstin", "supplier_name", "supplier_group"], ["supplier_type", "gst_category", "pan"]] },
         { label: "Primary Contact Details", columns: [["qe_email_id"], ["qe_mobile_no"]] },
         {
           label: "Primary Address Details",
           columns: [
-            ["qe_is_primary_address", "qe_pincode", "qe_address_line1", "qe_address_line2"],
+            ["qe_gstin_address", "qe_is_primary_address", "qe_pincode", "qe_address_line1", "qe_address_line2"],
             ["qe_is_shipping_address", "qe_city", "qe_state", "country"],
           ],
         },
@@ -146,11 +162,11 @@ export const supplierQuickSpec: MasterSpec = {
   ],
 };
 
-/** The quick entry's values: the doctype's defaults, Country the site default (India). */
+/** The creation page's values: the doctype's defaults, Country the site default (India). */
 export function newSupplierQuickValues(): Record<string, string | boolean | null> {
   return {
-    gstin: null, supplier_name: null, supplier_group: null, supplier_type: "Company", gst_category: "Unregistered",
-    qe_email_id: null, qe_mobile_no: null, qe_is_primary_address: false, qe_pincode: null, qe_address_line1: null,
+    gstin: null, supplier_name: null, supplier_group: null, supplier_type: "Company", gst_category: "Unregistered", pan: null,
+    qe_email_id: null, qe_mobile_no: null, qe_gstin_address: null, qe_is_primary_address: false, qe_pincode: null, qe_address_line1: null,
     qe_address_line2: null, qe_is_shipping_address: false, qe_city: null, qe_state: null, country: "India",
   };
 }
@@ -159,8 +175,10 @@ export function newSupplierQuickValues(): Record<string, string | boolean | null
 const PARTY_TYPE_BY_PAN: Record<string, string> = { F: "Partnership", C: "Company" };
 
 /**
- * GSTIN typed in full → what India Compliance's form set from it: GST Category guessed from its
- * format (and Country), PAN taken from it, and in the quick entry the Supplier Type.
+ * GSTIN typed in full → what India Compliance's form set from it without the lookup: GST Category
+ * guessed from its format (and Country), PAN taken from it, and the Supplier Type — in the quick entry
+ * from the GSTIN's 6th character, in the full form from the PAN (party.js set_party_type, the same
+ * character).
  */
 export function supplierGstinPatch(v: Values, quick: boolean): Partial<Values> | null {
   const gstin = typeof v.gstin === "string" ? v.gstin.trim().toUpperCase() : "";
@@ -168,19 +186,69 @@ export function supplierGstinPatch(v: Values, quick: boolean): Partial<Values> |
   const patch: Partial<Values> = {
     gst_category: guessGstCategory(gstin, typeof v.country === "string" ? v.country : null, typeof v.gst_category === "string" ? v.gst_category : null),
   };
-  if (!quick) {
-    const pan = gstin.slice(2, 12);
-    if (PAN_NUMBER.test(pan)) patch.pan = pan;
+  const pan = gstin.slice(2, 12);
+  if (PAN_NUMBER.test(pan)) patch.pan = pan;
+  if (quick) patch.supplier_type = PARTY_TYPE_BY_PAN[gstin[5]!] ?? "Individual";
+  else if (PAN_NUMBER.test(pan)) patch.supplier_type = partyTypeFromPan(pan);
+  return patch;
+}
+
+/** One of the GSTIN's addresses into the page's address fields (quick_entry.js update_address_info). */
+export function supplierAddressPatch(a: GstinAddress): Partial<Values> {
+  return {
+    qe_address_line1: a.address_line1 || null,
+    qe_address_line2: a.address_line2 || null,
+    qe_city: a.city || null,
+    qe_state: a.state || null,
+    qe_pincode: a.pincode || null,
+    country: a.country || "India",
+  };
+}
+
+/**
+ * The lookup's answer onto the creation page (quick_entry.js autofill_fields → map_gstin_info): the
+ * GSTIN as typed (upper case), GST Category, Supplier Name, the permanent address, and PAN and Supplier
+ * Type from the GSTIN; the status and the addresses kept beside. An empty name or category (a GSTIN
+ * the portal does not know) leaves what the form had, the category guessed.
+ */
+export function supplierInfoPatch(v: Values, info: GstinInfo): Partial<Values> {
+  const gstin = gstinLookupable(v.gstin) ?? "";
+  const patch: Partial<Values> = { ...(supplierGstinPatch(v, true) ?? {}), gstin };
+  if (info.gst_category) patch.gst_category = info.gst_category;
+  if (info.business_name) patch.supplier_name = info.business_name;
+  patch[GST_KEYS.status] = info.status || null;
+  patch[GST_KEYS.updated] = info.status ? new Date().toISOString() : null;
+  patch[GST_KEYS.addresses] = addressRows(info.all_addresses);
+  if (info.permanent_address) {
+    Object.assign(patch, supplierAddressPatch(info.permanent_address));
+    patch.qe_gstin_address = addressLabel(info.permanent_address, 0);
   } else {
-    patch.supplier_type = PARTY_TYPE_BY_PAN[gstin[5]] ?? "Individual";
+    patch.qe_gstin_address = null;
   }
   return patch;
 }
 
+/** Another of the GSTIN's addresses, picked from the list or by typing its Postal Code (autofill_address). */
+export function supplierAddressPick(v: Values, by: { label?: string | null; pincode?: string | null }): Partial<Values> | null {
+  const all = keptAddresses(v);
+  if (!all.length) return null;
+  if (by.label) {
+    const i = all.findIndex((a, j) => addressLabel(a, j) === by.label);
+    return i < 0 ? null : { ...supplierAddressPatch(all[i]!), qe_gstin_address: by.label };
+  }
+  const a = addressByPincode({ all_addresses: all }, by.pincode);
+  if (!a) return null;
+  const i = all.indexOf(a);
+  return { ...supplierAddressPatch(a), qe_gstin_address: addressLabel(a, i) };
+}
+
+/** The fields the creation page and the full form share (carried across by "Edit Full Form" and the URL). */
+const SHARED = ["gstin", "supplier_name", "supplier_group", "supplier_type", "gst_category", "country", "pan"] as const;
+
 /** "Edit Full Form": the quick entry's values the full form has, as query parameters. */
 export function supplierPrefillParams(v: Values): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const k of ["gstin", "supplier_name", "supplier_group", "supplier_type", "gst_category", "country"]) {
+  for (const k of SHARED) {
     if (typeof v[k] === "string" && v[k]) out[k] = v[k] as string;
   }
   return out;
@@ -188,11 +256,34 @@ export function supplierPrefillParams(v: Values): Record<string, string> {
 
 /** The full form's new values, with what "Edit Full Form" carried over. */
 export function supplierPrefill(params: Record<string, string | string[] | undefined>): Record<string, string | boolean | null> {
-  const v = newSupplierValues();
-  for (const k of ["gstin", "supplier_name", "supplier_group", "supplier_type", "gst_category", "country"]) {
+  return withParams(newSupplierValues(), params);
+}
+
+/** The creation page's new values, with what the URL carries (the PO's "+ Create a new Supplier" gives supplier_name). */
+export function supplierCreatePrefill(params: Record<string, string | string[] | undefined>): Record<string, string | boolean | null> {
+  return withParams(newSupplierQuickValues(), params);
+}
+
+function withParams(v: Record<string, string | boolean | null>, params: Record<string, string | string[] | undefined>) {
+  for (const k of SHARED) {
     const x = params[k];
     const s = (Array.isArray(x) ? x[0] : x)?.trim().slice(0, 140);
     if (s) v[k] = s;
   }
   return v;
+}
+
+/**
+ * The URL parameters a supplier page passes on to the other (the full form and the creation page):
+ * whatever lane 1's PO hand-off put there (link_token and the like), never the page's own switch or
+ * the fields the values carry.
+ */
+export function passThroughParams(params: Record<string, string | string[] | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(params)) {
+    if (k === "full" || (SHARED as readonly string[]).includes(k)) continue;
+    const s = Array.isArray(x) ? x[0] : x;
+    if (typeof s === "string" && s && /^[a-z_]{1,40}$/.test(k)) out[k] = s.slice(0, 500);
+  }
+  return out;
 }

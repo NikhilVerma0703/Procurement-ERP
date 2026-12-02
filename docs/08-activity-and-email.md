@@ -153,7 +153,9 @@ cancelled, to all three roles. It follows Frappe's composer:
   - Each shows on the timeline as "Notification sent to …".
   - A failure is recorded there.
 
-**They are off unless `PURCHASE_NOTIFICATIONS=on`.** The old site's last notification email is dated 21-09-2024:
+> **Since 30-11-2026** these three are three of the old site's sixteen notifications, sent by one layer, each switched on and its old roles mapped by an admin on `/purchase/notifications`. `PURCHASE_NOTIFICATIONS` is no longer read. See [16-notifications.md](16-notifications.md).
+
+**They were off unless `PURCHASE_NOTIFICATIONS=on`.** The old site's last notification email is dated 21-09-2024:
 - 82 "approved" emails, 8 "Is Save" and 5 "Is Submit", all between April and September 2024.
 - 2,977 of the 3,199 POs were made after that, with no notification logged.
 

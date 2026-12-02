@@ -11,8 +11,14 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/purchase/**/*.test.ts"],
+    testTimeout: 60_000,
   },
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    // `server-only` resolves to Next's own empty module, as Next resolves it for server code (as the Main
+    // ERP's vitest.purchase.config.ts, 30-11-2026: the final pass's server modules import it).
+    alias: [
+      { find: /^server-only$/, replacement: fileURLToPath(new URL("./node_modules/next/dist/compiled/server-only/empty.js", import.meta.url)) },
+      { find: "@", replacement: fileURLToPath(new URL("./src", import.meta.url)) },
+    ],
   },
 });

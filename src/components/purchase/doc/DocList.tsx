@@ -23,6 +23,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, FilterX, Heart, Li
 import { toast } from "sonner";
 import { bulkDeleteDocsAction } from "@/app/purchase/doc-actions";
 import { bulkDeleteGateEntriesAction } from "@/app/purchase/gate-entries/actions";
+import { bulkDeleteReceiptsAction } from "@/app/purchase/stock-tool-actions";
 import { bulkDeleteMastersAction } from "@/app/purchase/masters-actions";
 import { applyAssignmentRuleAction } from "@/app/purchase/collab-actions";
 import { AddTagsDialog, Assignees, AssignToDialog, TagPills } from "../collab/CollabDialogs";
@@ -42,6 +43,7 @@ import { ConfirmDialog } from "../form/Grid";
 import { LikeButton } from "../likes/LikeButton";
 import { deleteInBatches } from "../list/batches";
 import { MessageDialog } from "../list/BulkDialogs";
+import { DocBulkDialog, type BulkMode, type BulkSpec } from "./DocBulkDialog";
 import { FilterBuilder } from "../list/FilterBuilder";
 import { CHECKBOX, ListSelection, useListSelection } from "../list/selection";
 import { usePopover } from "../ui/usePopover";
@@ -101,6 +103,8 @@ export interface DocListProps {
   groupFields: GroupField[];
   saved: SavedFilter[];
   canGlobal: boolean;
+  /** Actions › Edit, Print, Submit, Cancel (final audit, 30-11-2026): what this list offers of them. */
+  bulk?: BulkSpec | null;
 }
 
 export function DocList(props: DocListProps) {
@@ -218,6 +222,15 @@ function DocListBody(p: DocListProps) {
     collabDone();
   };
 
+  const [bulkMode, setBulkMode] = useState<BulkMode | null>(null);
+  const bulkItems = (p.bulk && chosen.length
+    ? [
+        ...(p.bulk.editFields.length ? [{ label: "Edit", mode: "edit" as const, first: true }] : []),
+        ...(p.bulk.printBase ? [{ label: "Print", mode: "print" as const, first: false }] : []),
+        ...(p.bulk.submittable ? [{ label: "Submit", mode: "submit" as const, first: false }, { label: "Cancel", mode: "cancel" as const, first: false }] : []),
+      ]
+    : []);
+
   const runDelete = async () => {
     setDeleting(true);
     try {
@@ -225,6 +238,7 @@ function DocListBody(p: DocListProps) {
       // A Buying master goes through its own (a record still linked stays, docs/09).
       const run = (batch: string[]) =>
         p.likeKind === "gateEntries" ? bulkDeleteGateEntriesAction(batch)
+          : p.likeKind === "receipts" ? bulkDeleteReceiptsAction(batch)
           : MASTER_KEYS.has(p.likeKind) ? bulkDeleteMastersAction(p.likeKind, batch)
           : bulkDeleteDocsAction(p.likeKind, batch);
       const r = await deleteInBatches(chosen.map((c) => ({ id: c.id, name: c.name })), run);
@@ -305,6 +319,11 @@ function DocListBody(p: DocListProps) {
               </button>
               {actions.open && (
                 <div role="menu" className="absolute right-0 top-full z-30 mt-1 min-w-[180px] rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                  {bulkItems.filter((b) => b.first).map((b) => (
+                    <button key={b.label} type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-[13px] text-gray-800 hover:bg-gray-50" onClick={() => { actions.setOpen(false); setBulkMode(b.mode); }}>
+                      {b.label}
+                    </button>
+                  ))}
                   <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-[13px] text-gray-800 hover:bg-gray-50" onClick={() => { actions.setOpen(false); exportChosen(); }}>
                     Export
                   </button>
@@ -315,6 +334,11 @@ function DocListBody(p: DocListProps) {
                   ].map((it) => (
                     <button key={it.label} type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-[13px] text-gray-800 hover:bg-gray-50" onClick={() => { actions.setOpen(false); it.run(); }}>
                       {it.label}
+                    </button>
+                  ))}
+                  {bulkItems.filter((b) => !b.first).map((b) => (
+                    <button key={b.label} type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-[13px] text-gray-800 hover:bg-gray-50" onClick={() => { actions.setOpen(false); setBulkMode(b.mode); }}>
+                      {b.label}
                     </button>
                   ))}
                   {p.canDelete && (
@@ -493,7 +517,7 @@ function DocListBody(p: DocListProps) {
                   -
                 </span>
               )}
-              <span className="hidden md:inline" title={r.modifiedTitle} suppressHydrationWarning>{minute(r.modified, now)}</span>
+              <span className="hidden md:inline" title={r.modifiedTitle} suppressHydrationWarning>{r.modifiedTitle ? minute(r.modified, now) : ""}</span>
               <span className={cn("hidden items-center gap-1 md:inline-flex", !r.comments && "text-gray-400")} title="Comments">
                 <MessageSquare className="h-3.5 w-3.5" aria-hidden />
                 {r.comments > 99 ? "99+" : r.comments}
@@ -552,6 +576,20 @@ function DocListBody(p: DocListProps) {
       </ListWithSidebar>
       {collab === "assign" && <AssignToDialog doctype={p.doctype} ids={chosen.map((c) => c.id)} viewer={p.viewer} onDone={collabDone} onClose={() => setCollab(null)} />}
       {collab === "tags" && <AddTagsDialog doctype={p.doctype} ids={chosen.map((c) => c.id)} onDone={collabDone} onClose={() => setCollab(null)} />}
+      {bulkMode && p.bulk && (
+        <DocBulkDialog
+          spec={p.bulk}
+          mode={bulkMode}
+          chosen={chosen}
+          onClose={() => setBulkMode(null)}
+          onDone={(failed) => {
+            setBulkMode(null);
+            if (failed.length) setMessages(failed);
+            clear();
+            router.refresh();
+          }}
+        />
+      )}
       {confirming && (
         <ConfirmDialog
           message={chosen.length > 1 ? `Delete ${chosen.length} items permanently?` : `Delete ${chosen.length} item permanently?`}

@@ -18,10 +18,13 @@ import { toast } from "sonner";
 import { CheckInput, DateInput, Field, LinkInput, NumberInput, ReadOnly, Section, SelectInput, TextArea, TextInput } from "@/components/purchase/form/controls";
 import { ConfirmDialog, Grid } from "@/components/purchase/form/Grid";
 import { HtmlEditor } from "@/components/purchase/form/HtmlEditor";
+import { LinkCreatedDone } from "@/components/purchase/form/LinkCreatedDone";
 import { usePopover } from "@/components/purchase/ui/usePopover";
+import { linkCreatedValueAction } from "@/app/purchase/link-create-actions";
+import { linkTokenOf } from "@/lib/purchase/link-create";
 import { addressLines } from "@/lib/purchase/address";
 import { cn } from "@/lib/purchase/cn";
-import { isReadOnly, isRequired, isShown, newRow, type FieldSpec, type MasterSpec, type Row, type SectionSpec, type Value, type Values } from "@/lib/purchase/masters/spec";
+import { isReadOnly, isRequired, isShown, newRow, type FieldNote, type FieldSpec, type MasterSpec, type Row, type SectionSpec, type Value, type Values } from "@/lib/purchase/masters/spec";
 import type { ActionResult } from "@/lib/purchase/orders/form-schema";
 
 export interface MasterFormProps {
@@ -134,14 +137,25 @@ export function MasterForm(p: MasterFormProps) {
       /* storage blocked */
     }
   }, [tabKey, p.spec.tabs]);
-  const dirty = useMemo(() => JSON.stringify(values) !== JSON.stringify(p.initial), [values, p.initial]);
+  // Changed means a field or table of the layout changed: the keys a screen's triggers keep beside them
+  // (a GSTIN's status, "_…") are never saved, so they never make the form "Not Saved".
+  const dirty = useMemo(() => {
+    const keys = [...Object.keys(p.spec.fields), ...Object.keys(p.spec.tables ?? {})];
+    const pick = (v: Values) => JSON.stringify(keys.map((k) => v[k] ?? null));
+    return pick(values) !== pick(p.initial);
+  }, [values, p.initial, p.spec]);
 
   const onValues = useRef(p.onValues);
   onValues.current = p.onValues;
   useEffect(() => onValues.current?.(values), [values]);
 
+  // Opened from a link field's "+ Create a new …" (link_token in the address): after the first save
+  // the record goes back to that field and this tab says so (lib/purchase/link-create.ts).
+  const [handed, setHanded] = useState<{ token: string; value: string; href: string } | null>(null);
+  const handedRef = useRef(false);
+
   const save = useCallback(async () => {
-    if (busy || !p.editable) return;
+    if (busy || !p.editable || handedRef.current) return;
     setBusy(true);
     try {
       const r = await p.onSave(latest.current);
@@ -157,6 +171,15 @@ export function MasterForm(p: MasterFormProps) {
       setErrors({});
       toast.success("Saved");
       for (const n of r.value.notices ?? []) toast.info(n);
+      const token = p.isNew ? linkTokenOf(window.location.search) : null;
+      if (token) {
+        const named = await linkCreatedValueAction(p.spec.doctype, r.value.id);
+        if (named.ok) {
+          handedRef.current = true;
+          setHanded({ token, value: named.value.value, href: p.recordHref(r.value.id) });
+          return;
+        }
+      }
       if (p.isNew) router.replace(p.afterCreateHref?.(r.value.id) ?? p.recordHref(r.value.id));
       else router.refresh();
     } finally {
@@ -178,17 +201,19 @@ export function MasterForm(p: MasterFormProps) {
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || handed) return;
     const onLeave = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onLeave);
     return () => window.removeEventListener("beforeunload", onLeave);
-  }, [dirty]);
+  }, [dirty, handed]);
 
   const indicator = p.isNew || dirty ? { label: "Not Saved", colour: "orange" as const } : p.indicator;
   const shownTab = tabs.find((t) => t.label === tab) ?? tabs[0];
+
+  if (handed) return <LinkCreatedDone token={handed.token} doctype={p.spec.doctype} value={handed.value} recordHref={handed.href} />;
 
   return (
     <div>
@@ -342,7 +367,7 @@ function FieldOrTable({ name, spec, values, isNew, editable, errors, set }: {
   const f = spec.fields[name];
   if (f) {
     if (!isShown(f, values, isNew)) return null;
-    return <FieldControl f={f} value={values[name] as Value} values={values} isNew={isNew} disabled={!editable || isReadOnly(f, values, isNew)} error={errors[name]} onChange={(v) => set(name, v)} />;
+    return <FieldControl f={f} value={values[name] as Value} values={values} isNew={isNew} disabled={!editable || isReadOnly(f, values, isNew)} error={errors[name]} onChange={(v) => set(name, v)} onSet={set} />;
   }
   const t = spec.tables?.[name];
   if (!t || !isShown(t, values, isNew)) return null;
@@ -374,7 +399,7 @@ function FieldOrTable({ name, spec, values, isNew, editable, errors, set }: {
   );
 }
 
-function FieldControl({ f, value, values, isNew, disabled, error, onChange, bare }: {
+function FieldControl({ f, value, values, isNew, disabled, error, onChange, bare, onSet }: {
   f: FieldSpec;
   value: Value | undefined;
   values: Values;
@@ -384,6 +409,8 @@ function FieldControl({ f, value, values, isNew, disabled, error, onChange, bare
   onChange: (v: Value) => void;
   /** In a grid cell: no label. */
   bare?: boolean;
+  /** Sets another field (a note's button). */
+  onSet?: (name: string, v: Value) => void;
 }) {
   const str = value === null || value === undefined ? "" : String(value);
   let control: ReactNode;
@@ -392,7 +419,7 @@ function FieldControl({ f, value, values, isNew, disabled, error, onChange, bare
       control = <CheckInput label={bare ? "" : <span className={cn(f.bold && "font-semibold")}>{f.label}</span>} checked={Boolean(value)} disabled={disabled} onChange={onChange} />;
       return bare ? control : <div>{control}{error && <p className="mt-1 text-[11px] text-red-600">{error}</p>}</div>;
     case "select":
-      control = <SelectInput value={str} options={(f.options ?? []).filter((o) => o !== "")} blank={(f.options ?? []).includes("")} disabled={disabled} error={error} onChange={(v) => onChange(v ?? "")} />;
+      control = <SelectInput value={str} options={(f.optionsOf?.(values) ?? f.options ?? []).filter((o) => o !== "")} blank={(f.options ?? []).includes("") || !!f.optionsOf} disabled={disabled} error={error} onChange={(v) => onChange(v ?? "")} />;
       break;
     case "link":
       {
@@ -425,10 +452,50 @@ function FieldControl({ f, value, values, isNew, disabled, error, onChange, bare
       control = <TextInput value={str} disabled={disabled} error={error} onChange={onChange} />;
   }
   if (bare) return control;
+  // The field's notes: an error one shows as the field's error, the others under it.
+  const notes = f.note?.(values) ?? [];
+  const noteError = notes.find((n) => n.tone === "error")?.text;
+  const lines = notes.filter((n) => n.tone !== "error");
+  const description = lines.length ? (
+    <>
+      {f.description && <span className="block">{f.description}</span>}
+      {lines.map((n, i) => (
+        <NoteLine key={i} n={n} onSet={disabled ? undefined : onSet} />
+      ))}
+    </>
+  ) : (
+    f.description
+  );
   return (
-    <Field label={f.label} required={isRequired(f, values, isNew)} error={error} description={f.description}>
+    <Field label={f.label} required={isRequired(f, values, isNew)} error={error ?? noteError} description={description}>
       {control}
     </Field>
+  );
+}
+
+const NOTE_TONE: Record<NonNullable<FieldNote["tone"]>, string> = {
+  error: "text-red-600",
+  muted: "text-gray-500",
+  green: "text-green-700",
+  red: "text-red-700",
+  orange: "text-orange-700",
+  gray: "text-gray-500",
+};
+
+/** One note under a field: India Compliance's "• Status: Active · updated 3 days ago ⟳". */
+function NoteLine({ n, onSet }: { n: FieldNote; onSet?: (name: string, v: Value) => void }) {
+  const tone = n.tone ?? "muted";
+  return (
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-2">
+      {tone !== "muted" && <span aria-hidden className={NOTE_TONE[tone]}>•</span>}
+      <span className={NOTE_TONE[tone]}>{n.text}</span>
+      {n.aside && <span className="text-gray-400">{n.aside}</span>}
+      {n.action && onSet && (
+        <button type="button" className="text-blue-700 hover:underline" onClick={() => onSet(n.action!.field, n.action!.value)}>
+          {n.action.label}
+        </button>
+      )}
+    </span>
   );
 }
 

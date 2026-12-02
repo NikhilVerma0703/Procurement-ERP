@@ -85,6 +85,7 @@ function Control({ f, value, onChange, lookup, error }: {
 }) {
   switch (f.fieldtype) {
     case "Link":
+    case "Dynamic Link":
       return lookup ? (
         <LinkInput type={lookup.type} params={lookup.params} value={str(value) || null} onChange={(v) => onChange(v ?? "")} error={error} />
       ) : (

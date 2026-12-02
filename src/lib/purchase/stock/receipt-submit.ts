@@ -21,7 +21,7 @@ import { purchaseOrderStatus, type PoStatus } from "../calc/status";
 import type { Doc } from "../doc/store";
 import { labelOf, PO_STATUS_KEYS } from "../orders/labels";
 import { receiptStockEntries } from "./receipt-doc";
-import { cancelEntries, postEntries, refreshBin } from "./stock-post";
+import { cancelEntries, lockLedger, postEntries, refreshBin, StockPostingError } from "./stock-post";
 
 type Tx = Prisma.TransactionClient;
 
@@ -90,8 +90,14 @@ export async function refreshOrdersReceived(tx: Tx, orderNumbers: string[], who:
 /** The add-on's hook: the receipt's Gate Entry gets its Inward No and Date (or loses them on cancel). */
 async function linkGateEntry(tx: Tx, gateEntry: string, receipt: { number: string; postingDate: string } | null, cancelling: string | null, who: { email: string; stamp: string }) {
   if (!gateEntry) return;
-  const g = await tx.purchaseGateEntry.findUnique({ where: { number: gateEntry }, select: { id: true, receiptNumber: true, legacy: true } });
+  // ERP merge review, 25 Nov 2026 (C1): the entry's row is locked before it is read, so a Gate Entry
+  // cancelled at the same moment (gate-entry-save.ts cancelGateEntry, which locks it too and then
+  // looks for a submitted receipt) is either seen cancelled here or sees this receipt submitted.
+  await tx.$queryRaw`SELECT id FROM purchase_gate_entries WHERE number = ${gateEntry} FOR NO KEY UPDATE`;
+  const g = await tx.purchaseGateEntry.findUnique({ where: { number: gateEntry }, select: { id: true, docStatus: true, receiptNumber: true, legacy: true } });
   if (!g) return;
+  // Frappe's link check on submit: a receipt cannot be submitted against a cancelled Gate Entry.
+  if (receipt && g.docStatus === "CANCELLED") throw new StockPostingError(`Cannot link cancelled document: Gate Entry ${gateEntry}`);
   if (cancelling && g.receiptNumber !== cancelling) return;
   const inwardNo = receipt?.number ?? null;
   const inwardDate = receipt?.postingDate ?? null;
@@ -185,6 +191,11 @@ async function returnEntries(tx: Tx, doc: Doc, isStock: (itemCode: string) => bo
 
 /** Everything a receipt's submission does outside it (the receipt is already stored as submitted). */
 export async function applyReceiptSubmission(tx: Tx, doc: Doc, isStock: (itemCode: string) => boolean, who: { email: string; now: Date; stamp: string }) {
+  // ERP merge review, 25 Nov 2026 (C2): the ledger's lock BEFORE the PO's received quantities are
+  // summed — two receipts against one PO submitted together each read the other's committed rows,
+  // so neither quantity is lost. saveReceipt takes it at the start of its transaction already (the
+  // lock order is stock-post.ts lockLedger's); taken again here for any other caller.
+  await lockLedger(tx);
   const isReturn = num(doc.is_return) === 1;
   const orders = rowsOf(doc.items).map((r) => str(r.purchase_order));
   const poBins = await refreshOrdersReceived(tx, orders, who);
@@ -201,6 +212,7 @@ export async function applyReceiptSubmission(tx: Tx, doc: Doc, isStock: (itemCod
 
 /** Everything a receipt's cancellation undoes (the receipt is already stored as cancelled). */
 export async function applyReceiptCancellation(tx: Tx, doc: Doc, who: { email: string; now: Date; stamp: string }) {
+  await lockLedger(tx); // ERP merge review, 25 Nov 2026 (C2): before anything is read, as on submit.
   await cancelEntries(tx, "Purchase Receipt", str(doc.name), { email: who.email, now: who.now });
   const poBins = await refreshOrdersReceived(tx, rowsOf(doc.items).map((r) => str(r.purchase_order)), who);
   for (const b of poBins) await refreshBin(tx, b.itemCode, b.warehouse, who);

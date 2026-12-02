@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ItemVariantActions } from "@/components/purchase/masters/ItemVariantActions";
+import { ItemMenus, ItemVariantActions } from "@/components/purchase/masters/ItemVariantActions";
+import { ItemStockDashboard } from "@/components/purchase/masters/ItemStockDashboard";
+import { itemActionLinks, itemViewLinks } from "@/lib/purchase/masters/item/stock-dashboard";
 import { MasterFooter } from "@/components/purchase/masters/MasterFooter";
 import { MasterScreen } from "@/components/purchase/masters/MasterScreen";
 import { purchaseCan } from "@/lib/purchase/access";
-import { formatCount } from "@/lib/purchase/format";
 import { loadItem } from "@/lib/purchase/masters/item/server";
-import { masterPath, PURCHASE_PATHS } from "@/lib/purchase/routes";
+import { masterPath } from "@/lib/purchase/routes";
 import { db } from "@/lib/purchase/server/db";
 import { purchasePageGate } from "@/lib/purchase/server/page";
 import { deleteItemAction, saveItemAction } from "../actions";
@@ -20,8 +21,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: i?.itemName ?? "Item" };
 }
 
-// One item: the full form (Details, Dashboard, Inventory, Variants, Accounting, Purchasing, Tax);
-// a template also has View → Show Variants and Create → Single / Multiple Variants (item.js).
+// One item: the full form (Details, Dashboard, Inventory, Variants, Accounting, Purchasing, Tax); View →
+// Stock Balance / Stock Ledger / Stock Projected Qty and Actions → Add / Edit Prices (item.js); a template also
+// has View → Show Variants, Item Variant Settings, Variant Details Report and Create → Single / Multiple Variants.
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
   const gate = await purchasePageGate();
   const { id } = await params;
@@ -29,6 +31,12 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
   if (!doc) notFound();
   const editable = purchaseCan(gate.user, "masters");
   const isTemplate = doc.values.has_variants === true;
+  const isStockItem = doc.values.is_stock_item === true;
+  // The stock side (Stock Levels, the stock connections, View's reports, Add / Edit Prices) opens Stock pages:
+  // a login without the Stock action (a buyer) keeps the dashboard it had.
+  const canStock = purchaseCan(gate.user, "stock");
+  const views = canStock ? itemViewLinks(doc.code, { isStockItem, isTemplate }) : [];
+  const itemActions = canStock ? itemActionLinks(doc.code) : [];
   const template = doc.variantOf ? await db.purchaseItem.findUnique({ where: { code: doc.variantOf }, select: { id: true } }) : null;
   return (
     <MasterScreen
@@ -59,23 +67,16 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
           </>
         ) : undefined
       }
-      actions={isTemplate ? <ItemVariantActions templateId={doc.id} templateCode={doc.code} choices={doc.attributeChoices} canCreate={editable} /> : undefined}
+      actions={
+        isTemplate ? (
+          <ItemVariantActions templateId={doc.id} templateCode={doc.code} choices={doc.attributeChoices} canCreate={editable} views={views} actions={itemActions} />
+        ) : (
+          <ItemMenus views={views} actions={itemActions} />
+        )
+      }
       slots={{
-        dashboard: (
-          // The connections this module has: the Purchase Orders with the item on a line, and a template's variants.
-          <div className="flex flex-wrap gap-3 text-[13px]">
-            <span className="inline-flex items-center gap-2 rounded-md border border-gray-200 px-3 py-1.5 text-gray-800">
-              Purchase Order
-              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{formatCount(doc.orders)}</span>
-            </span>
-            {isTemplate && (
-              <Link href={`${PURCHASE_PATHS.items}?variant_of=${encodeURIComponent(doc.code)}`} className="inline-flex items-center gap-2 rounded-md border border-gray-200 px-3 py-1.5 text-gray-800 hover:bg-gray-50">
-                Item (variants)
-                <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{formatCount(doc.variants)}</span>
-              </Link>
-            )}
-          </div>
-        ),
+        // The old dashboard: Stock Levels for a stock item, and the connections this module holds (item_dashboard.py).
+        dashboard: <ItemStockDashboard code={doc.code} isStockItem={isStockItem} isTemplate={isTemplate} variants={doc.variants} canStock={canStock} />,
       }}
       footer={<MasterFooter created={doc.created} edited={doc.edited} viewer={gate.user!.email} />}
     />

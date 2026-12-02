@@ -3,8 +3,7 @@
 // The Details tab, top to bottom as on the old form: Supplier / Date /
 // Company; Shipment Type / Required By / the three checks (Is Subcontracted
 // left out: unused, plan §5); Mode Of Transport / Purpose; Accounting
-// Dimensions and Currency and Price List (collapsed); Set Target Warehouse;
-// the Items grid with Total Quantity and Total; Cost Overhead; Taxes and
+// Dimensions and Currency and Price List (collapsed); the Items grid with Total Quantity and Total; Cost Overhead; Taxes and
 // Charges; Totals; Additional Discount, Tax Breakup and GST Breakup
 // (collapsed). Shipping Rule, Incoterm, Project, Scan Barcode and Order
 // Confirmation No are left out (unused in 2.5 years, plan §5).
@@ -108,13 +107,7 @@ export function DetailsTab({ t }: { t: Triggers }) {
       </Section>
 
       <Section>
-        <div className="grid gap-x-6 gap-y-3 md:grid-cols-2">
-          <div className="hidden md:block" />
-          <Field label="Set Target Warehouse" error={e.setWarehouse}>
-            <LinkInput type="warehouse" params={{ company: v.company }} value={v.setWarehouse} onChange={t.setWarehouse} disabled={!ed} error={e.setWarehouse} />
-          </Field>
-        </div>
-        <div className="mt-4">
+        <div>
           {e.items && <p className="mb-2 text-xs text-red-600">{e.items}</p>}
           <Grid
             label="Items"

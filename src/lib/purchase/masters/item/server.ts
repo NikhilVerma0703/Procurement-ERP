@@ -11,6 +11,7 @@ import { siteToday } from "../../format";
 import { htmlToText, sanitizeHtml } from "../../html";
 import type { ActionResult } from "../../orders/form-schema";
 import type { PurchaseUser } from "../../server/current-user";
+import { logPurchaseDelete } from "../../server/audit";
 import { db } from "../../server/db";
 import type { SaveMasterRequest } from "../address/server";
 import { assertFresh, dateOf, MasterError, masterResult, refuseIf, stampsOf, syncRows, ymd, type Stamp } from "../kit";
@@ -518,6 +519,7 @@ export function deleteItem(_user: PurchaseUser, id: string): Promise<ActionResul
       const variant = await tx.purchaseItem.findFirst({ where: { variantOfId: i.id }, select: { code: true } });
       if (variant) throw new MasterError(`Cannot delete or cancel because Item ${i.code} is linked with Item ${variant.code}`);
       await tx.purchaseItem.delete({ where: { id: i.id } });
+      await logPurchaseDelete(tx, "Item", i.code, i.id);
     });
     return undefined;
   });

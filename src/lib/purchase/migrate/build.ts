@@ -380,7 +380,7 @@ export function build(tables: Map<string, DumpTable>): Built {
 
   // Parties -----------------------------------------------------------------
   const supplierGroupIds = idMap("tabSupplier Group", "sg");
-  out.supplierGroups = rows("tabSupplier Group").map((r) => ({ id: supplierGroupIds.get(r.name!)!, code: r.name!, parentCode: text(r.parent_supplier_group), isGroup: bool(r.is_group) }));
+  out.supplierGroups = rows("tabSupplier Group").map((r) => ({ id: supplierGroupIds.get(r.name!)!, code: r.name!, parentCode: text(r.parent_supplier_group), isGroup: bool(r.is_group), legacy: legacyOf(r) }));
 
   const addressIds = idMap("tabAddress", "addr");
   out.addresses = rows("tabAddress").map((r) => {

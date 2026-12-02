@@ -12,6 +12,7 @@ import { ADD_DEDUCT_KEYS, CHARGE_TYPE_KEYS, labelOf, TAX_CATEGORY_KEYS } from ".
 import type { ActionResult } from "../../orders/form-schema";
 import { sanitizeHtml } from "../../html";
 import type { PurchaseUser } from "../../server/current-user";
+import { logPurchaseDelete } from "../../server/audit";
 import { db } from "../../server/db";
 import type { SaveMasterRequest } from "../address/server";
 import { assertFresh, MasterError, masterResult, refuseIf, stampsOf, syncRows, type Stamp } from "../kit";
@@ -185,6 +186,7 @@ export function deleteTaxTemplate(_user: PurchaseUser, id: string): Promise<Acti
       const po = await tx.purchaseOrder.findFirst({ where: { taxesAndChargesId: t.id }, select: { number: true }, orderBy: { number: "asc" } });
       if (po) throw new MasterError(`Cannot delete or cancel because Purchase Taxes and Charges Template ${t.code} is linked with Purchase Order ${po.number}`);
       await tx.purchaseTaxTemplate.delete({ where: { id: t.id } });
+      await logPurchaseDelete(tx, "Purchase Taxes and Charges Template", t.code, t.id);
     });
     return undefined;
   });
@@ -240,7 +242,7 @@ export function savePaymentTermsTemplate(user: PurchaseUser, req: SaveMasterRequ
       if (req.id && !before) throw new MasterError("This Payment Terms Template no longer exists. It may have been deleted.");
       if (before) assertFresh("Payment Terms Template", before.updatedAt, req.expectedUpdatedAt);
       // Each row takes its term's fields (Description always, the others when left empty).
-      const filled: { r: Row; termId: string | null; termName: string | null; description: string | null; invoicePortion: number; dueDateBasedOn: string | null; creditDays: number; creditMonths: number }[] = [];
+      const filled: { r: Row; term: { modeOfPayment: string | null; discountType: string | null; discount: Prisma.Decimal | null; discountValidityBasedOn: string | null; discountValidity: number } | null; termId: string | null; termName: string | null; description: string | null; invoicePortion: number; dueDateBasedOn: string | null; creditDays: number; creditMonths: number }[] = [];
       for (const [i, r] of rows.entries()) {
         const termCode = rstr(r, "payment_term");
         const term = termCode ? await tx.purchasePaymentTerm.findUnique({ where: { code: termCode } }) : null;
@@ -249,6 +251,7 @@ export function savePaymentTermsTemplate(user: PurchaseUser, req: SaveMasterRequ
         if (allocate && !termCode) throw new MasterError(`Row ${i + 1}: Payment Term is mandatory`);
         filled.push({
           r,
+          term,
           termId: term?.id ?? null,
           termName: termCode,
           description: term ? term.description : rstr(r, "description"),
@@ -279,7 +282,13 @@ export function savePaymentTermsTemplate(user: PurchaseUser, req: SaveMasterRequ
       }
       const data = (idx: number) => {
         const f = filled[idx - 1];
-        return { idx, paymentTermId: f.termId, paymentTermName: f.termName, description: f.description, invoicePortion: f.invoicePortion, dueDateBasedOn: f.dueDateBasedOn, creditDays: f.creditDays, creditMonths: f.creditMonths };
+        // Mode of Payment and the discount settings come from the term (payment_terms_template_detail.json fetch_from;
+        // the final Buying audit, 30-11-2026); a row with no term keeps its own.
+        const own = before?.rows.find((x) => x.idx === idx && x.paymentTermName === f.termName);
+        const fromTerm = f.term
+          ? { modeOfPayment: f.term.modeOfPayment, discountType: f.term.discountType, discount: f.term.discount, discountValidityBasedOn: f.term.discountValidityBasedOn, discountValidity: f.term.discountValidity }
+          : own ? { modeOfPayment: own.modeOfPayment, discountType: own.discountType, discount: own.discount, discountValidityBasedOn: own.discountValidityBasedOn, discountValidity: own.discountValidity } : {};
+        return { idx, paymentTermId: f.termId, paymentTermName: f.termName, description: f.description, invoicePortion: f.invoicePortion, dueDateBasedOn: f.dueDateBasedOn, creditDays: f.creditDays, creditMonths: f.creditMonths, ...fromTerm };
       };
       await syncRows(before?.rows.map((r) => r.id) ?? [], rows, {
         remove: (ids) => tx.purchasePaymentTermsTemplateRow.deleteMany({ where: { id: { in: ids }, templateId: id } }),
@@ -301,6 +310,7 @@ export function deletePaymentTermsTemplate(_user: PurchaseUser, id: string): Pro
       const s = await tx.purchaseSupplier.findFirst({ where: { paymentTermsTemplateId: t.id }, select: { code: true } });
       if (s) throw new MasterError(`Cannot delete or cancel because Payment Terms Template ${t.code} is linked with Supplier ${s.code}`);
       await tx.purchasePaymentTermsTemplate.delete({ where: { id: t.id } });
+      await logPurchaseDelete(tx, "Payment Terms Template", t.code, t.id);
     });
     return undefined;
   });
@@ -325,6 +335,11 @@ export async function loadPaymentTerm(id: string): Promise<TemplateDoc | null> {
       credit_days: t.creditDays,
       credit_months: t.creditMonths,
       description: t.description,
+      mode_of_payment: t.modeOfPayment,
+      discount_type: t.discountType ?? "Percentage",
+      discount: t.discount === null ? 0 : Number(t.discount),
+      discount_validity_based_on: t.discountValidityBasedOn ?? "Day(s) after invoice date",
+      discount_validity: t.discountValidity ?? 0,
     },
     ...(await stampsOf(t)),
   };
@@ -340,6 +355,11 @@ export function savePaymentTerm(user: PurchaseUser, req: SaveMasterRequest): Pro
       creditDays: num(v, "credit_days") ?? 0,
       creditMonths: num(v, "credit_months") ?? 0,
       description: str(v, "description"),
+      modeOfPayment: str(v, "mode_of_payment"),
+      discountType: str(v, "discount_type") ?? "Percentage",
+      discount: num(v, "discount") ?? 0,
+      discountValidityBasedOn: str(v, "discount_validity_based_on"),
+      discountValidity: num(v, "discount_validity") ?? 0,
       updatedBy: user.email,
     };
     return db.$transaction(async (tx) => {
@@ -369,6 +389,7 @@ export function deletePaymentTerm(_user: PurchaseUser, id: string): Promise<Acti
       const po = await tx.purchaseOrderPaymentSchedule.findFirst({ where: { paymentTermId: t.id }, select: { idx: true, order: { select: { number: true } } } });
       if (po) throw new MasterError(`Cannot delete or cancel because Payment Term ${t.code} is linked with Purchase Order ${po.order.number} at Row: ${po.idx}`);
       await tx.purchasePaymentTerm.delete({ where: { id: t.id } });
+      await logPurchaseDelete(tx, "Payment Term", t.code, t.id);
     });
     return undefined;
   });
@@ -421,6 +442,7 @@ export function deleteTerms(_user: PurchaseUser, id: string): Promise<ActionResu
       const po = await tx.purchaseOrder.findFirst({ where: { termsTemplateId: t.id }, select: { number: true }, orderBy: { number: "asc" } });
       if (po) throw new MasterError(`Cannot delete or cancel because Terms and Conditions ${t.code} is linked with Purchase Order ${po.number}`);
       await tx.purchaseTermsTemplate.delete({ where: { id: t.id } });
+      await logPurchaseDelete(tx, "Terms and Conditions", t.code, t.id);
     });
     return undefined;
   });

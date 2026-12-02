@@ -36,8 +36,19 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const g = await purchaseGate("view");
   if (!g.ok) return new NextResponse(purchaseRefusal(g), { status: g.status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   const { id } = await params;
-  const a = await db.purchaseAttachment.findUnique({ where: { id }, select: { fileName: true, fileUrl: true, storagePath: true } });
+  const a = await db.purchaseAttachment.findUnique({ where: { id }, select: { fileName: true, fileUrl: true, storagePath: true, orderId: true, doctype: true } });
   if (!a) return new NextResponse("File not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  // As the Main ERP (30 Nov 2026): another record's file (not a PO's) is shown only to those who may open that
+  // record: the upload route (doc-attachments) takes only the Stock screens' records (DOC_SCREENS, Gate Entry,
+  // Purchase Receipt), every one behind the "stock" gate, so a PURCHASE login (Buying alone) is refused here too.
+  // The final Buying audit (30-11-2026): a Buying screen's record (Supplier Group) asks its own gate, as its upload did.
+  if (!a.orderId && a.doctype) {
+    // Loaded only for a Stock or Buying record's file: the screens module carries every form layout, which a PO's
+    // attachment never needs.
+    const { screenOf } = await import("@/lib/purchase/doc/screens");
+    const rg = await purchaseGate(screenOf(a.doctype)?.gate ?? "stock");
+    if (!rg.ok) return new NextResponse(purchaseRefusal(rg), { status: rg.status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }
   const bytes = (a.storagePath ? await readStoredPath(a.storagePath) : null) ?? (await readStoredFile(a.fileUrl));
   if (!bytes) return new NextResponse("File not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   const ext = (a.fileName.split(".").pop() ?? "").toLowerCase();

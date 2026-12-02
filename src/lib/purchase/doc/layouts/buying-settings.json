@@ -1,0 +1,160 @@
+{
+ "doctype": "Buying Settings",
+ "module": "Buying",
+ "istable": false,
+ "issingle": true,
+ "isSubmittable": false,
+ "autoname": null,
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "DESC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "supplier_and_price_defaults_section",
+   "label": "Naming Series and Price Defaults",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "supp_master_name",
+   "label": "Supplier Naming By",
+   "fieldtype": "Select",
+   "options": "Supplier Name\nNaming Series\nAuto Name",
+   "default": "Supplier Name"
+  },
+  {
+   "fieldname": "supplier_group",
+   "label": "Default Supplier Group",
+   "fieldtype": "Link",
+   "options": "Supplier Group"
+  },
+  {
+   "fieldname": "buying_price_list",
+   "label": "Default Buying Price List",
+   "fieldtype": "Link",
+   "options": "Price List"
+  },
+  {
+   "fieldname": "column_break_4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "maintain_same_rate_action",
+   "label": "Action If Same Rate is Not Maintained",
+   "fieldtype": "Select",
+   "options": "Stop\nWarn",
+   "dependsOn": "maintain_same_rate",
+   "mandatoryDependsOn": "maintain_same_rate",
+   "description": "Configure the action to stop the transaction or just warn if the same rate is not maintained.",
+   "default": "Stop"
+  },
+  {
+   "fieldname": "role_to_override_stop_action",
+   "label": "Role Allowed to Override Stop Action",
+   "fieldtype": "Link",
+   "options": "Role",
+   "dependsOn": "eval:doc.maintain_same_rate_action == 'Stop'"
+  },
+  {
+   "fieldname": "transaction_settings_section",
+   "label": "Transaction Settings",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "po_required",
+   "label": "Is Purchase Order Required for Purchase Invoice & Receipt Creation?",
+   "fieldtype": "Select",
+   "options": "No\nYes"
+  },
+  {
+   "fieldname": "pr_required",
+   "label": "Is Purchase Receipt Required for Purchase Invoice Creation?",
+   "fieldtype": "Select",
+   "options": "No\nYes"
+  },
+  {
+   "fieldname": "blanket_order_allowance",
+   "label": "Blanket Order Allowance (%)",
+   "fieldtype": "Float",
+   "description": "Percentage you are allowed to order beyond the Blanket Order quantity."
+  },
+  {
+   "fieldname": "project_update_frequency",
+   "label": "Update frequency of Project",
+   "fieldtype": "Select",
+   "options": "Each Transaction\nManual",
+   "description": "How often should Project be updated of Total Purchase Cost ?",
+   "default": "Each Transaction"
+  },
+  {
+   "fieldname": "column_break_12",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "maintain_same_rate",
+   "label": "Maintain Same Rate Throughout the Purchase Cycle",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "set_landed_cost_based_on_purchase_invoice_rate",
+   "label": "Set Landed Cost Based on Purchase Invoice Rate",
+   "fieldtype": "Check",
+   "dependsOn": "eval: !doc.maintain_same_rate",
+   "description": "Users can enable the checkbox If they want to adjust the incoming rate (set using purchase receipt) based on the purchase invoice rate."
+  },
+  {
+   "fieldname": "allow_multiple_items",
+   "label": "Allow Item To Be Added Multiple Times in a Transaction",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "bill_for_rejected_quantity_in_purchase_invoice",
+   "label": "Bill for Rejected Quantity in Purchase Invoice",
+   "fieldtype": "Check",
+   "description": "If checked, Rejected Quantity will be included while making Purchase Invoice from Purchase Receipt.",
+   "default": "1"
+  },
+  {
+   "fieldname": "disable_last_purchase_rate",
+   "label": "Disable Last Purchase Rate",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "show_pay_button",
+   "label": "Show Pay Button in Purchase Order Portal",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "use_transaction_date_exchange_rate",
+   "label": "Use Transaction Date Exchange Rate",
+   "fieldtype": "Check",
+   "description": "While making Purchase Invoice from Purchase Order, use Exchange Rate on Invoice's transaction date rather than inheriting it from Purchase Order. Only applies for Purchase Invoice."
+  },
+  {
+   "fieldname": "subcontract",
+   "label": "Subcontracting Settings",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "backflush_raw_materials_of_subcontract_based_on",
+   "label": "Backflush Raw Materials of Subcontract Based On",
+   "fieldtype": "Select",
+   "options": "BOM\nMaterial Transferred for Subcontract",
+   "default": "BOM"
+  },
+  {
+   "fieldname": "column_break_11",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "over_transfer_allowance",
+   "label": "Over Transfer Allowance (%)",
+   "fieldtype": "Float",
+   "dependsOn": "eval:doc.backflush_raw_materials_of_subcontract_based_on == \"BOM\"",
+   "description": "Percentage you are allowed to transfer more against the quantity ordered. For example: If you have ordered 100 units. and your Allowance is 10% then you are allowed to transfer 110 units."
+  }
+ ]
+}

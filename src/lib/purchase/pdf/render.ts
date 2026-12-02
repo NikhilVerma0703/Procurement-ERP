@@ -11,7 +11,7 @@
 // letter head above it.
 import "server-only";
 import { orderRecord } from "../orders/load";
-import { readStoredFile } from "../server/files";
+import { readStoredFile, storedUrlFile } from "../server/files";
 import { PO_LAYOUTS, type PoLayout } from "./layouts/index";
 import { pdfFileName, poSheet } from "./sheet";
 
@@ -61,6 +61,12 @@ export async function renderOrderPdf(id: string, layout: PoLayout): Promise<PdfR
   if (!o) return { ok: false, status: 404, title: "Not Found", error: "Purchase Order not found" };
   if (o.docStatus === "CANCELLED") return { ok: false, status: 403, title: "Not Permitted", error: "Not allowed to print cancelled documents" };
   const logo = await readStoredFile(SHEET_LOGO_URL);
+  // A logo R2 holds but did not hand over just now (files to R2, 24 Nov 2026):
+  // no sheet without its letter-head; the send is recorded as an error, as a
+  // missing attachment is. With no logo stored at all, the sheet prints as before.
+  if (!logo && (await storedUrlFile(SHEET_LOGO_URL))?.key) {
+    return { ok: false, status: 503, title: "Try Again", error: "The letter-head logo could not be read from file storage just now. Try again in a minute." };
+  }
   const doc = PO_LAYOUTS[layout](poSheet(o), {
     logo: logo ? `data:image/png;base64,${logo.toString("base64")}` : null,
     measure: (text, bold) => measureText(text, SHEET_FONT_SIZE, bold),

@@ -121,7 +121,7 @@
    "fieldname": "custom_purpose_of_purchase",
    "label": "Purpose",
    "fieldtype": "Select",
-   "options": "General\nDomestic\nExports"
+   "options": "General\nDomestic\nImports"
   },
   {
    "fieldname": "column_break1",

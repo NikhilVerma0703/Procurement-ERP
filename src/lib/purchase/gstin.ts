@@ -166,10 +166,15 @@ export function guessGstCategory(gstin: string, country: string | null, current:
   return "Registered Regular";
 }
 
-/** set_gst_category: what the party's GST Category becomes on save (Overseas and Deemed Export kept). */
-export function gstCategoryOnSave(gstin: string, country: string | null, current: string | null): string {
+/**
+ * set_gst_category (fetch_or_guess_gst_category): what the party's GST Category becomes on save —
+ * Overseas and Deemed Export kept; else the category the GSTIN lookup gave (`lookedUp`, when it is set
+ * up and answered; gst-api/store.ts lookedUpGstCategory); else guessed from the GSTIN.
+ */
+export function gstCategoryOnSave(gstin: string, country: string | null, current: string | null, lookedUp?: string | null): string {
   if (current === "Overseas") return "Overseas";
   if (gstin && current === "Deemed Export") return "Deemed Export";
+  if (gstin && lookedUp) return lookedUp;
   return guessGstCategory(gstin, country, current);
 }
 
@@ -189,7 +194,7 @@ export function gstCategoryProblem(category: string, gstin: string): string | nu
  * checked and upper-cased, the GST Category set from it, the PAN taken from the GSTIN (or
  * checked when typed alone).
  */
-export function partyGst(v: { gstin: string | null; gstCategory: string | null; pan: string | null; country: string | null }): {
+export function partyGst(v: { gstin: string | null; gstCategory: string | null; pan: string | null; country: string | null; lookedUp?: string | null }): {
   gstin: string;
   gstCategory: string;
   pan: string | null;
@@ -199,7 +204,7 @@ export function partyGst(v: { gstin: string | null; gstCategory: string | null; 
   const g = checkGstin(v.gstin, "GSTIN");
   const gstin = "gstin" in g ? g.gstin : String(v.gstin ?? "").toUpperCase().trim();
   if ("problem" in g) problems.push({ field: "gstin", message: g.problem });
-  const gstCategory = gstCategoryOnSave(gstin, v.country, v.gstCategory);
+  const gstCategory = gstCategoryOnSave(gstin, v.country, v.gstCategory, v.lookedUp);
   const catProblem = "problem" in g ? null : gstCategoryProblem(gstCategory, gstin);
   if (catProblem) problems.push({ field: "gst_category", message: catProblem });
   let pan: string | null = null;
@@ -218,7 +223,7 @@ export function partyGst(v: { gstin: string | null; gstCategory: string | null; 
  * the GST Category set from it, Overseas outside India, a valid Indian state (giving GST State and
  * its number, which must open the GSTIN), and the postal code's form and state.
  */
-export function addressGst(v: { gstin: string | null; gstCategory: string | null; country: string; state: string | null; pincode: string | null }): {
+export function addressGst(v: { gstin: string | null; gstCategory: string | null; country: string; state: string | null; pincode: string | null; lookedUp?: string | null }): {
   gstin: string;
   gstCategory: string;
   gstState: string | null;
@@ -229,7 +234,7 @@ export function addressGst(v: { gstin: string | null; gstCategory: string | null
   const g = checkGstin(v.gstin, "GSTIN");
   const gstin = "gstin" in g ? g.gstin : String(v.gstin ?? "").toUpperCase().trim();
   if ("problem" in g) problems.push({ field: "gstin", message: g.problem });
-  const gstCategory = gstCategoryOnSave(gstin, v.country, v.gstCategory);
+  const gstCategory = gstCategoryOnSave(gstin, v.country, v.gstCategory, v.lookedUp);
   const catProblem = "problem" in g ? null : gstCategoryProblem(gstCategory, gstin);
   if (catProblem) problems.push({ field: "gst_category", message: catProblem });
   if (v.country !== "India" && gstCategory !== "Overseas") problems.push({ field: "gst_category", message: "GST Category should be set to Overseas for Address outside India" });

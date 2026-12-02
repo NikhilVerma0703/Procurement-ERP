@@ -1,5 +1,10 @@
 # Step 9: merging the Purchase module into the Main ERP
 
+> **In the Main ERP (merged 19 Nov 2026, scripts/0159):** the importer's npm scripts here are
+> `npm run purchase:import`, `npm run purchase:verify` and `npm run purchase:golden`. The commands
+> below that say `import:erpnext`, `verify:erpnext`, `golden` and `merge:sql` are the standalone
+> repository's, where the cut-over load runs because the old site's backup is there (§4).
+
 **Status:** ready, 19-11-2026, with a production review the same day (§6, §7). The module joins
 `vmundra-pacific/Pacific-ERP` the way Pigment did (27-10-2026, `scripts/0146`). The new names were checked against
 Pacific-ERP's `main` at `e4d9eacf` (read through git, nothing changed):
@@ -74,7 +79,7 @@ Nothing else in the module reaches past these. Each already has the Main ERP's s
 | `src/lib/routeCaps.ts` | `purchaseMayVisit(p)`: `/purchase`, `/api/purchase`, the refusal page, public assets (as `pigmentMayVisit`). Its home is `/purchase/orders`. |
 | `src/middleware.ts` | the door: a `role === "PURCHASE"` block beside Pigment's, asking `maySeePurchaseModule` / `isPurchasePath` |
 | `src/lib/rbac.ts` | `PURCHASE` among the roles an admin may give (`moduleLoginNeedsAdmin`) |
-| `src/lib/navModel.ts` | `PURCHASE_NAV` (`lib/purchase/routes.ts`: Purchase Order, Supplier, Item, Address, Contact, the templates). It is the `PURCHASE` login's whole sidebar, and a "Buying" section for admins (and approvers). |
+| `src/lib/navModel.ts` | `PURCHASE_NAV` (`lib/purchase/routes.ts`: Purchase Order, Supplier, Item, Address, Contact, the templates). It is the `PURCHASE` login's whole sidebar, and a "Buying" section in the admins' Office menu, after Commercial (shown since 20 Nov 2026). |
 | `src/lib/dashboard/access.ts` | `PURCHASE` in `NOT_LIVE` (the module has no dashboard tile) |
 | `src/lib/actionLogKinds.ts` | the delete kinds above, in `NOT_UNDOABLE` |
 | `src/app/purchase/layout.tsx` | the ERP's `<Shell>` and `purchaseGate()` around the module, as `src/app/pigment/layout.tsx` (it already scopes `.purchase-root`, mounts the Toaster and sets `maxDuration`) |
@@ -82,7 +87,7 @@ Nothing else in the module reaches past these. Each already has the Main ERP's s
 | tests | `tests/fixtures/nav-sidebar.json` (the new rows), and `adminLens.test.ts` if it lists roles |
 
 **Environment:**
-- `PURCHASE_NOTIFICATIONS` (decision 4). Nothing else is new.
+- `PURCHASE_NOTIFICATIONS` (decision 4). Nothing else is new. (Retired 30-11-2026: the notifications are switched on `/purchase/notifications`; see [16-notifications.md](16-notifications.md).)
 - The database variables are the ERP's: the app uses the pooled `DATABASE_URL_POOLED`; scripts use the direct
   `DATABASE_URL`.
 - Mail uses the Main ERP's settings.
@@ -190,7 +195,7 @@ transaction.
 | `prisma db push` or `migrate` run on production | The Main ERP's `db:push` and `db:migrate` refuse a database that is not on the machine (`scripts/require-local-database.ts`); this repository's `db:migrate` does the same (19-11-2026). |
 | The schema script run twice | Every statement is "if not exists"; a second run adds and logs nothing (checked). It never drops or alters an existing table. |
 | The importer pointed at the wrong database | It prints `host/database` first. It writes to a database on another machine only when `--target` names exactly that host (`lib/purchase/migrate/target.ts`, after the Main ERP's `localDatabase.ts`). |
-| The importer run again over live work | It refuses when anything changed since the last import (`lib/purchase/migrate/load.ts`): a row added or removed in any module table (a PO, a comment, a like, an upload, a deleted draft), a PO or master saved after it, or any record made here. Only `--force` passes, and it is one transaction: a failure leaves the database as it was. |
+| The importer run again over live work | It refuses when anything changed since the last import (`lib/purchase/migrate/load.ts`), reading every table the load empties, Phase II's stock tables and `purchase_documents` included (from the schema itself, so a new table is read too): a row added or removed in any module table (a PO, a comment, a like, an upload, a deleted draft); any row in a table the last import did not load (Phase I's run of 19-11-2026 loaded no stock table, so a gate entry, receipt, item price or timeline event there was made here); any record of the generic Stock screens (`purchase_documents`, never imported); any row saved after it (its `updatedAt`, or the `modified` in its legacy: an Item Group, Price List or Bin); or any record made here. Production before the Phase II import (Phase I's rows untouched, every Phase II table empty) passes (25-11-2026, `tests/purchase/reload-guard*.test.ts`). Only `--force` passes otherwise, and it is one transaction: a failure leaves the database as it was. |
 | Data that depends on this PC | Nothing at runtime reads a local file. Attachments and the logo are in `purchase_files`; the fonts come with pdfmake; the print layouts are code. `data/` is only the importer's input. |
 | Losing data later | Neon's point-in-time history, as for every other module. |
 

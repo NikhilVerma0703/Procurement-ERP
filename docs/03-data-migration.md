@@ -33,8 +33,12 @@
 - **Every original row** is kept in `legacy` on documents and masters.
 - **Reload guard.** The import refuses to run if POs have already been raised in this system, because a reload would
   wipe them. Since 19-11-2026 it also refuses when anything changed after the last import: a row added or removed in
-  any module table (a comment, a like, an upload, a deleted draft), or a PO or master saved after it. After go-live
-  that is what stops the old site's data being loaded over the team's work. `--force` overrides this, deliberately.
+  any module table (a comment, a like, an upload, a deleted draft), or a PO or master saved after it. Since
+  25-11-2026 (Phase II) it reads every table the load empties, from the schema itself: rows in a table the last import
+  did not load (a gate entry, receipt or item price made here before the Phase II import), any record of the generic
+  Stock screens (`purchase_documents`, never imported), and any row saved after it (its `updatedAt`, or the `modified`
+  in its legacy). After go-live that is what stops the old site's data being loaded over the team's work. `--force`
+  overrides this, deliberately.
 - **Which database.** It prints `Database: <host>/<database>` first (never the user or password). It writes to a
   database on another machine only when `--target <that host>` names it, because in the Main ERP the repo's `.env`
   is production by convention (`lib/purchase/migrate/target.ts`).

@@ -1,0 +1,87 @@
+{
+ "doctype": "Supplier Group",
+ "module": "Setup",
+ "istable": false,
+ "issingle": false,
+ "isSubmittable": false,
+ "autoname": "field:supplier_group_name",
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "ASC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "supplier_group_name",
+   "label": "Supplier Group Name",
+   "fieldtype": "Data",
+   "reqd": true
+  },
+  {
+   "fieldname": "parent_supplier_group",
+   "label": "Parent Supplier Group",
+   "fieldtype": "Link",
+   "options": "Supplier Group",
+   "bold": true,
+   "inListView": true
+  },
+  {
+   "fieldname": "is_group",
+   "label": "Is Group",
+   "fieldtype": "Check",
+   "bold": true,
+   "inListView": true
+  },
+  {
+   "fieldname": "section_credit_limit",
+   "label": "Credit Limit",
+   "fieldtype": "Section Break",
+   "collapsible": true
+  },
+  {
+   "fieldname": "payment_terms",
+   "label": "Default Payment Terms Template",
+   "fieldtype": "Link",
+   "options": "Payment Terms Template"
+  },
+  {
+   "fieldname": "default_payable_account",
+   "label": "Default Payable Account",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "accounts",
+   "label": "Accounts",
+   "fieldtype": "Table",
+   "options": "Party Account",
+   "dependsOn": "eval:!doc.__islocal",
+   "description": "Mention if non-standard receivable account applicable"
+  },
+  {
+   "fieldname": "lft",
+   "label": "lft",
+   "fieldtype": "Int",
+   "hidden": true,
+   "printHide": true,
+   "noCopy": true
+  },
+  {
+   "fieldname": "rgt",
+   "label": "rgt",
+   "fieldtype": "Int",
+   "hidden": true,
+   "printHide": true,
+   "noCopy": true
+  },
+  {
+   "fieldname": "old_parent",
+   "label": "Old Parent",
+   "fieldtype": "Link",
+   "options": "Supplier Group",
+   "hidden": true,
+   "printHide": true,
+   "noCopy": true
+  }
+ ]
+}

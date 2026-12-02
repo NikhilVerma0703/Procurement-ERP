@@ -11,7 +11,7 @@ import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { COUNTRIES } from "../countries";
 import { db } from "../server/db";
-import { DOC_SCREENS } from "./screens";
+import { DOC_SCREENS, storeFrom } from "./screens";
 
 type Client = PrismaClient | Prisma.TransactionClient;
 type Row = Record<string, unknown>;
@@ -33,9 +33,15 @@ const LINK_TABLES: Readonly<Record<string, { table: string; key: string; legacy:
   "GST HSN Code": { table: "purchase_hsn_codes", key: "code", legacy: false },
   "Item Tax Template": { table: "purchase_item_tax_templates", key: "code", legacy: true },
   "Tax Category": { table: "purchase_tax_categories", key: "code", legacy: false },
-  "Supplier Group": { table: "purchase_supplier_groups", key: "code", legacy: false },
+  // legacy since scripts/0178 (the Supplier Group screen, 30-11-2026).
+  "Supplier Group": { table: "purchase_supplier_groups", key: "code", legacy: true },
   "Stock Entry Type": { table: "purchase_stock_entry_types", key: "code", legacy: true },
+  "Serial No": { table: "purchase_serial_nos", key: "code", legacy: true },
+  "Item Attribute": { table: "purchase_item_attributes", key: "code", legacy: true },
 };
+
+/** The DocTypes scripts/0180 loads from the final backup (doc/screens-stock.ts). */
+const LOADED_BY_0180 = new Set(["Brand", "UOM Category", "UOM Conversion Factor", "Warehouse Type"]);
 
 /** DocTypes with no record on the old site (final backup, 24-11-2026). */
 const NEVER_HELD = new Set(["Manufacturer", "Campaign", "Promotional Scheme", "Website Slideshow"]);
@@ -53,10 +59,17 @@ export async function linkExists(c: Client, doctype: string, value: string): Pro
   const screen = DOC_SCREENS.find((s) => s.doctype === doctype);
   if (screen) {
     const r =
-      screen.store.kind === "table"
-        ? await c.$queryRaw<{ x: number }[]>`SELECT 1 AS x FROM ${Prisma.raw(`"${screen.store.table}"`)} WHERE legacy->>'name' = ${value} LIMIT 1`
-        : await c.$queryRaw<{ x: number }[]>`SELECT 1 AS x FROM purchase_documents WHERE doctype = ${doctype} AND erpnext_name = ${value} LIMIT 1`;
-    return r.length > 0;
+      screen.store.kind === "generic"
+        ? await c.$queryRaw<{ x: number }[]>`SELECT 1 AS x FROM purchase_documents WHERE doctype = ${doctype} AND erpnext_name = ${value} LIMIT 1`
+        : await c.$queryRaw<{ x: number }[]>`SELECT 1 AS x FROM ${Prisma.raw(storeFrom(screen))} WHERE t.legacy->>'name' = ${value} LIMIT 1`;
+    if (r.length) return true;
+    // Brand, UOM Category, Warehouse Type (scripts/0180): until the old records are loaded none is here, and a
+    // warehouse's "Transit" or an item's brand cannot be told missing — taken as typed, as before.
+    if (screen.store.kind === "generic" && LOADED_BY_0180.has(doctype)) {
+      const any = await c.$queryRaw<{ x: number }[]>`SELECT 1 AS x FROM purchase_documents WHERE doctype = ${doctype} LIMIT 1`;
+      if (!any.length) return null;
+    }
+    return false;
   }
   return null;
 }
@@ -72,6 +85,10 @@ export async function linkedRow(c: Client, doctype: string, value: string): Prom
   const screen = DOC_SCREENS.find((s) => s.doctype === doctype);
   if (screen?.store.kind === "generic") {
     const r = await c.$queryRaw<{ legacy: Row }[]>`SELECT legacy FROM purchase_documents WHERE doctype = ${doctype} AND erpnext_name = ${value} LIMIT 1`;
+    return r[0]?.legacy ?? null;
+  }
+  if (screen?.store.kind === "overlay") {
+    const r = await c.$queryRaw<{ legacy: Row }[]>`SELECT t.legacy FROM ${Prisma.raw(storeFrom(screen))} WHERE t.legacy->>'name' = ${value} LIMIT 1`;
     return r[0]?.legacy ?? null;
   }
   return null;

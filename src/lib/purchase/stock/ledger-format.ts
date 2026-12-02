@@ -18,6 +18,12 @@ export interface PostEntry {
   /** "YYYY-MM-DD" and "HH:MM:SS(.ffffff)", the voucher's own (the old site's clock). */
   postingDate: string;
   postingTime: string;
+  /**
+   * A Stock Reconciliation's row (stock_reconciliation.py get_sle_for_items): the quantity and valuation rate
+   * the warehouse is set to (its actual_qty is 0; the engine reads these). Absent for every other voucher.
+   */
+  qtyAfterTransaction?: number;
+  valuationRate?: number;
 }
 
 /** April–March, as the company's fiscal years ran ("2026-2027"). */

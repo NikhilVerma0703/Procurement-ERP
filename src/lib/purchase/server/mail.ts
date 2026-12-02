@@ -20,6 +20,8 @@ export interface OutgoingMail {
   /** Ask the recipient's mail program for a read receipt. */
   readReceiptTo?: string;
   attachments?: { filename: string; content: Buffer; contentType?: string }[];
+  /** The login writing it. STANDALONE: one mailbox (SMTP_*) for all. AT THE MERGE: that login's own mailbox when it has one. */
+  senderEmail?: string;
 }
 
 export type MailResult =

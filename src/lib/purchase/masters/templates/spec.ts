@@ -78,17 +78,35 @@ export const paymentTermsTemplateSpec: MasterSpec = {
   tabs: [{ label: "Details", sections: [{ columns: [["template_name", "allocate_payment_based_on_payment_terms", "terms"]] }] }],
 };
 
+/** The old site's Modes of Payment (tabMode of Payment, backup of 30-11-2026). */
+export const MODES_OF_PAYMENT = ["", "Bank Draft", "Cash", "Cheque", "Credit Card", "Wire Transfer"] as const;
+export const DISCOUNT_TYPES = ["Percentage", "Amount"] as const;
+
+// Mode of Payment and Discount Settings: added by the final Buying audit (30-11-2026), though none of the old site's
+// 207 terms used them (docs/09 had left them out); the form is the old one, in two columns.
 export const paymentTermSpec: MasterSpec = {
   doctype: "Payment Term",
   fields: {
     payment_term_name: { label: "Payment Term Name", kind: "data", required: true, bold: true, readOnly: (_v, isNew) => !isNew },
     invoice_portion: { label: "Invoice Portion (%)", kind: "float", bold: true },
+    mode_of_payment: { label: "Mode of Payment", kind: "select", options: MODES_OF_PAYMENT },
+    discount_type: { label: "Discount Type", kind: "select", options: DISCOUNT_TYPES },
+    discount: { label: "Discount", kind: "float" },
+    discount_validity_based_on: { label: "Discount Validity Based On", kind: "select", options: DUE_DATE_BASES, showIf: (v) => Boolean(Number(v.discount)) },
+    discount_validity: { label: "Discount Validity", kind: "int", showIf: (v) => Boolean(Number(v.discount)) },
     due_date_based_on: { label: "Due Date Based On", kind: "select", options: ["", ...DUE_DATE_BASES], bold: true },
     credit_days: { label: "Credit Days", kind: "int", bold: true, showIf: (v) => v.due_date_based_on === DUE_DATE_BASES[0] || v.due_date_based_on === DUE_DATE_BASES[1] },
     credit_months: { label: "Credit Months", kind: "int", showIf: (v) => v.due_date_based_on === DUE_DATE_BASES[2] },
     description: { label: "Description", kind: "text", bold: true },
   },
-  tabs: [{ label: "Details", sections: [{ columns: [["payment_term_name", "invoice_portion", "due_date_based_on", "credit_days", "credit_months"]] }, { columns: [["description"]] }] }],
+  tabs: [{
+    label: "Details",
+    sections: [
+      { columns: [["payment_term_name", "invoice_portion", "mode_of_payment"], ["due_date_based_on", "credit_days", "credit_months"]] },
+      { label: "Discount Settings", columns: [["discount_type", "discount"], ["discount_validity_based_on", "discount_validity"]] },
+      { columns: [["description"]] },
+    ],
+  }],
 };
 
 export const termsSpec: MasterSpec = {
@@ -105,7 +123,10 @@ export const termsSpec: MasterSpec = {
 
 export const newTaxTemplateValues = (): Values => ({ title: null, is_default: false, disabled: false, company: null, tax_category: null, taxes: [] });
 export const newPaymentTermsTemplateValues = (): Values => ({ template_name: null, allocate_payment_based_on_payment_terms: false, terms: [] });
-export const newPaymentTermValues = (): Values => ({ payment_term_name: null, invoice_portion: null, due_date_based_on: null, credit_days: 0, credit_months: 0, description: null });
+export const newPaymentTermValues = (): Values => ({
+  payment_term_name: null, invoice_portion: null, due_date_based_on: null, credit_days: 0, credit_months: 0, description: null,
+  mode_of_payment: null, discount_type: "Percentage", discount: 0, discount_validity_based_on: "Day(s) after invoice date", discount_validity: 0,
+});
 export const newTermsValues = (): Values => ({ title: null, disabled: false, selling: true, buying: true, terms: null });
 
 /** Frappe's indicator for a doctype with a Disabled field. */

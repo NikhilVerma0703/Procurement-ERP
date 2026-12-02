@@ -9,9 +9,13 @@
 //     printed, so it cannot be attached ("Not allowed to print cancelled
 //     documents");
 //   * "Send me a copy" copies the sender.
-//   * notifyOrder sends the old site's notifications (notifications.ts) when
-//     PURCHASE_NOTIFICATIONS=on. They are off by default: the old site last
-//     logged one on 21-09-2024, so turning them on is the owner's decision.
+//   * notifyOrder sends the old site's PO notifications: since 30 Nov 2026 through
+//     the one layer for all sixteen (dispatch.ts notifyPurchase, rules.ts), each
+//     switched on and its old roles mapped on /purchase/notifications. The
+//     PURCHASE_NOTIFICATIONS setting and the old site's role holders
+//     (purchase_users.roles) are no longer read (docs/purchase/16-notifications.md).
+//   * a notification goes from the ERP's own mailbox, as the old site's went from
+//     its system address; an email a person writes, from theirs.
 // Server only.
 import "server-only";
 import type { Prisma } from "@prisma/client";
@@ -21,7 +25,8 @@ import { sanitizeHtml } from "../html";
 import { db } from "../server/db";
 import { readStoredPath } from "../server/files";
 import { sendMail } from "../server/mail";
-import { dueNotifications, recipientsFor, type NotifyEvent } from "./notifications";
+import { notifyPurchase } from "./dispatch";
+import type { NotifyEvent } from "./rules";
 
 export type DeliveryStatus = "Sent" | "Not Sent" | "Error";
 
@@ -109,36 +114,18 @@ export async function queueAndSend(d: EmailDraft): Promise<SendOutcome | { refus
     replyTo: d.type === "Communication" ? d.sender : undefined,
     readReceiptTo: d.readReceipt ? d.sender : undefined,
     attachments,
+    // A person's email from their own mailbox; a notification from the ERP's (the old site's system address).
+    senderEmail: d.type === "Communication" ? d.sender : undefined,
   });
   if (r.sent) return record("Sent", r.rejected.length ? `Not delivered to ${r.rejected.join(", ")}` : undefined);
   return r.notConfigured ? record("Not Sent", r.reason) : record("Error", r.error);
 }
 
-const STATE_LABEL: Record<string, string> = { CREATED: "Created", APPROVED: "Approved", REJECTED: "Rejected" };
-
-/** Are the old site's notifications switched on? */
-export const notificationsOn = () => process.env.PURCHASE_NOTIFICATIONS === "on";
-
 /**
- * Sends the old site's notifications for an event on a PO ("New" when it is first saved,
- * "Submit" when it is approved). Never throws: a notification that fails is recorded on the
- * timeline, and a failure to send one never undoes the action that caused it.
+ * Sends the old site's notifications for an event on a PO ("New" when it is first saved, "Submit" when it
+ * is approved), through the one layer for all sixteen (dispatch.ts). Never throws: a notification that
+ * fails is recorded on the timeline and in the log, and never undoes the action that caused it.
  */
-export async function notifyOrder(event: NotifyEvent, orderId: string, actorEmail: string): Promise<void> {
-  if (!notificationsOn()) return;
-  try {
-    const o = await db.purchaseOrder.findUnique({ where: { id: orderId }, select: { number: true, workflowState: true, createdBy: true, contactEmail: true } });
-    if (!o) return;
-    const ctx = { number: o.number, workflowState: STATE_LABEL[o.workflowState] ?? o.workflowState, owner: o.createdBy, contactEmail: o.contactEmail };
-    const due = dueNotifications(event, ctx);
-    if (!due.length) return;
-    const users = await db.purchaseUser.findMany({ select: { email: true, enabled: true, roles: true } });
-    for (const def of due) {
-      const to = recipientsFor(def, ctx, users);
-      if (!to.length) continue;
-      await queueAndSend({ orderId, to, cc: [], bcc: [], subject: def.subject(o.number), html: def.message(o.number), type: "Automated Message", sender: actorEmail, notification: def.name });
-    }
-  } catch (e) {
-    console.error(`Purchase notification for ${orderId} failed:`, e);
-  }
+export async function notifyOrder(event: Extract<NotifyEvent, "New" | "Submit">, orderId: string, actorEmail: string): Promise<void> {
+  await notifyPurchase({ doctype: "Purchase Order", id: orderId, events: event === "New" ? ["New", "Save"] : ["Save", "Submit"], actor: actorEmail });
 }

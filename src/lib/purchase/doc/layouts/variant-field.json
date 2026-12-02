@@ -1,0 +1,23 @@
+{
+ "doctype": "Variant Field",
+ "module": "Stock",
+ "istable": true,
+ "issingle": false,
+ "isSubmittable": false,
+ "autoname": null,
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "DESC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "field_name",
+   "label": "Field Name",
+   "fieldtype": "Autocomplete",
+   "reqd": true,
+   "inListView": true
+  }
+ ]
+}

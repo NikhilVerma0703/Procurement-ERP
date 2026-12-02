@@ -44,12 +44,70 @@ export const PURCHASE_PATHS = {
   deliveryNotes: "/purchase/delivery-notes",
   pickLists: "/purchase/pick-lists",
   deliveryTrips: "/purchase/delivery-trips",
+  // The Stock workspace's Tools card (final audit, 30-11-2026, docs/purchase/16), and Defects (the add-on's
+  // master, reached from the search box on the old site).
+  stockReconciliations: "/purchase/stock-reconciliations",
+  landedCostVouchers: "/purchase/landed-cost-vouchers",
+  packingSlips: "/purchase/packing-slips",
+  qualityInspections: "/purchase/quality-inspections",
+  qualityInspectionTemplates: "/purchase/quality-inspection-templates",
+  quickStockBalance: "/purchase/quick-stock-balance",
+  defects: "/purchase/defects",
   // … and the five reports (stock/reports-more.ts).
   stockProjectedQty: "/purchase/stock-projected-qty",
   stockSummary: "/purchase/stock-summary",
   stockAgeing: "/purchase/stock-ageing",
   itemPriceStock: "/purchase/item-price-stock",
   warehouseWiseStockBalance: "/purchase/warehouse-wise-stock-balance",
+  // The Stock workspace's own page (its shortcuts, dashboard and cards; app/purchase/stock).
+  stockWorkspace: "/purchase/stock",
+  // Stock › Settings and Serial No and Batch (lane audit-stock-masters, 30-11-2026; docs/16): their
+  // screens (doc/screens-stock.ts) …
+  stockSettings: "/purchase/stock-settings",
+  warehouses: "/purchase/warehouses",
+  uoms: "/purchase/uoms",
+  itemVariantSettings: "/purchase/item-variant-settings",
+  brands: "/purchase/brands",
+  itemAttributes: "/purchase/item-attributes",
+  uomConversionFactors: "/purchase/uom-conversion-factors",
+  uomCategories: "/purchase/uom-categories",
+  warehouseTypes: "/purchase/warehouse-types",
+  serialNos: "/purchase/serial-nos",
+  batches: "/purchase/batches",
+  // … and the Stock workspace's other reports (stock/reports-stock-more.ts).
+  serialNoStatus: "/purchase/reports/serial-no-status",
+  serialNoWarrantyExpiry: "/purchase/reports/serial-no-warranty-expiry",
+  serialNoServiceContractExpiry: "/purchase/reports/serial-no-service-contract-expiry",
+  itemwisePriceListRate: "/purchase/reports/item-wise-price-list-rate",
+  stockAnalytics: "/purchase/reports/stock-analytics",
+  stockQtyVsSerialNoCount: "/purchase/reports/stock-qty-vs-serial-no-count",
+  itemShortageReport: "/purchase/reports/item-shortage-report",
+  batchWiseBalanceHistory: "/purchase/reports/batch-wise-balance-history",
+  requestedItemsToBeTransferred: "/purchase/reports/requested-items-to-be-transferred",
+  batchItemExpiryStatus: "/purchase/reports/batch-item-expiry-status",
+  itemPricesReport: "/purchase/reports/item-prices",
+  itemwiseRecommendedReorderLevel: "/purchase/reports/itemwise-recommended-reorder-level",
+  itemVariantDetails: "/purchase/reports/item-variant-details",
+  // The final Buying audit (30-11-2026, docs/purchase/16): the old Buying workspace's page and dashboard, Supplier
+  // Group, Buying Settings, and the workspace's reports that work from this module's data.
+  buyingWorkspace: "/purchase/buying",
+  buyingDashboard: "/purchase/buying/dashboard",
+  supplierGroups: "/purchase/supplier-groups",
+  buyingSettings: "/purchase/buying-settings",
+  purchaseOrderAnalysis: "/purchase/purchase-order-analysis",
+  purchaseAnalytics: "/purchase/purchase-analytics",
+  supplierWiseSalesAnalytics: "/purchase/supplier-wise-sales-analytics",
+  requestedItemsToOrderAndReceive: "/purchase/requested-items-to-order-and-receive",
+  purchaseOrderTrends: "/purchase/purchase-order-trends",
+  procurementTracker: "/purchase/procurement-tracker",
+  itemsToBeRequested: "/purchase/items-to-be-requested",
+  itemWisePurchaseHistory: "/purchase/item-wise-purchase-history",
+  purchaseReceiptTrends: "/purchase/purchase-receipt-trends",
+  requestsWithoutSupplierQuotations: "/purchase/material-requests-without-supplier-quotations",
+  supplierAddressesAndContacts: "/purchase/supplier-addresses-and-contacts",
+  // The old site's e-mail notifications, their switches and the old roles' addresses (an ERP admin's page,
+  // not in the sidebar: docs/purchase/16-notifications.md).
+  notifications: "/purchase/notifications",
 } as const;
 
 /** A record of a screen drawn from its definition (doc/screens.ts): `base` is its list's path. */
@@ -123,6 +181,16 @@ export const orderNewPath = (opts: { duplicate?: string; amend?: string } = {}) 
 };
 
 /**
+ * THE ADMINS' "BUYING" MENU, ON OR OFF. Hidden from the merge (19 Nov 2026) until the old site's POs
+ * were loaded (docs/purchase/10-merge-guide.md §4.2: once, from its final backup; the importer
+ * refuses to load over anything already done in the module). Shown since 20 Nov 2026, in the
+ * Office menu (lib/navModel.ts): the owner, "there are 3218 POs already … show them", and "it
+ * should ideally be visible in office". Set back to true only to hide the section again; the
+ * module itself is reachable either way (admins, and a PURCHASE login once one is given).
+ */
+export const PURCHASE_MENU_HIDDEN = false;
+
+/**
  * The sidebar rows. The original site reached the screens from Buying: Purchase Order, then the
  * masters a PO links to (Step 8), each row labelled as the page it opens.
  */
@@ -136,6 +204,11 @@ export const PURCHASE_NAV = [
   { href: PURCHASE_PATHS.paymentTermsTemplates, label: "Payment Terms Template" },
   { href: PURCHASE_PATHS.paymentTerms, label: "Payment Term" },
   { href: PURCHASE_PATHS.terms, label: "Terms and Conditions" },
+  // The final Buying audit (30-11-2026, docs/purchase/16 §1): the rest of the old Buying workspace — Supplier Group,
+  // Buying Settings, and the workspace page itself (its shortcuts, chart, cards and reports, and the dashboard).
+  { href: PURCHASE_PATHS.supplierGroups, label: "Supplier Group" },
+  { href: PURCHASE_PATHS.buyingSettings, label: "Buying Settings" },
+  { href: PURCHASE_PATHS.buyingWorkspace, label: "Reports & Dashboard" },
 ] as const;
 
 /** A sidebar row. */
@@ -175,6 +248,8 @@ export const PURCHASE_MODULES: readonly PurchaseNavModule[] = [
     key: "stock",
     label: "Stock",
     groups: [
+      // The old sidebar's "Stock" opened the workspace page: its shortcuts, dashboard and cards (30-11-2026).
+      { label: "Workspace", rows: [{ href: PURCHASE_PATHS.stockWorkspace, label: "Stock" }] },
       {
         label: "Items and Pricing",
         rows: marked([
@@ -203,6 +278,66 @@ export const PURCHASE_MODULES: readonly PurchaseNavModule[] = [
           { href: PURCHASE_PATHS.pickLists, label: "Pick List" },
           { href: PURCHASE_PATHS.deliveryTrips, label: "Delivery Trip" },
         ], () => true),
+      },
+      // Stock › Settings and Serial No and Batch (doc/screens-stock.ts), Tools, then Key Reports and Other Reports
+      // (stock/reports-stock-more-data.ts), in the old workspace's order (30-11-2026, docs/16). Not linked: Delivery
+      // Note Trends (not built), Sales Order Analysis (Selling), the two Subcontracted reports and Installation Note.
+      {
+        label: "Settings",
+        rows: [
+          { href: PURCHASE_PATHS.stockSettings, label: "Stock Settings" },
+          { href: PURCHASE_PATHS.warehouses, label: "Warehouse" },
+          { href: PURCHASE_PATHS.uoms, label: "Unit of Measure (UOM)" },
+          { href: PURCHASE_PATHS.itemVariantSettings, label: "Item Variant Settings" },
+          { href: PURCHASE_PATHS.brands, label: "Brand" },
+          { href: PURCHASE_PATHS.itemAttributes, label: "Item Attribute" },
+          { href: PURCHASE_PATHS.uomConversionFactors, label: "UOM Conversion Factor" },
+        ],
+      },
+      {
+        label: "Serial No and Batch",
+        rows: [
+          { href: PURCHASE_PATHS.serialNos, label: "Serial No" },
+          { href: PURCHASE_PATHS.batches, label: "Batch" },
+          { href: PURCHASE_PATHS.serialNoServiceContractExpiry, label: "Serial No Service Contract Expiry" },
+          { href: PURCHASE_PATHS.serialNoStatus, label: "Serial No Status" },
+          { href: PURCHASE_PATHS.serialNoWarrantyExpiry, label: "Serial No Warranty Expiry" },
+        ],
+      },
+      // The old Stock workspace's Tools card, in its order (final audit, 30-11-2026, docs/purchase/16).
+      {
+        label: "Tools",
+        rows: [
+          { href: PURCHASE_PATHS.stockReconciliations, label: "Stock Reconciliation" },
+          { href: PURCHASE_PATHS.landedCostVouchers, label: "Landed Cost Voucher" },
+          { href: PURCHASE_PATHS.packingSlips, label: "Packing Slip" },
+          { href: PURCHASE_PATHS.qualityInspections, label: "Quality Inspection" },
+          { href: PURCHASE_PATHS.qualityInspectionTemplates, label: "Quality Inspection Template" },
+          { href: PURCHASE_PATHS.quickStockBalance, label: "Quick Stock Balance" },
+        ],
+      },
+      {
+        label: "Key Reports",
+        rows: [
+          { href: PURCHASE_PATHS.itemwisePriceListRate, label: "Item-wise Price List Rate" },
+          { href: PURCHASE_PATHS.stockAnalytics, label: "Stock Analytics" },
+          { href: PURCHASE_PATHS.stockQtyVsSerialNoCount, label: "Stock Qty vs Serial No Count" },
+          // Buying's two, which the old Stock workspace's Key Reports listed too (built by the Buying audit).
+          { href: PURCHASE_PATHS.purchaseReceiptTrends, label: "Purchase Receipt Trends" },
+          { href: PURCHASE_PATHS.purchaseOrderAnalysis, label: "Purchase Order Analysis" },
+          { href: PURCHASE_PATHS.itemShortageReport, label: "Item Shortage Report" },
+          { href: PURCHASE_PATHS.batchWiseBalanceHistory, label: "Batch-Wise Balance History" },
+        ],
+      },
+      {
+        label: "Other Reports",
+        rows: [
+          { href: PURCHASE_PATHS.requestedItemsToBeTransferred, label: "Requested Items To Be Transferred" },
+          { href: PURCHASE_PATHS.batchItemExpiryStatus, label: "Batch Item Expiry Status" },
+          { href: PURCHASE_PATHS.itemPricesReport, label: "Item Prices" },
+          { href: PURCHASE_PATHS.itemwiseRecommendedReorderLevel, label: "Itemwise Recommended Reorder Level" },
+          { href: PURCHASE_PATHS.itemVariantDetails, label: "Item Variant Details" },
+        ],
       },
       {
         label: "Stock Reports",

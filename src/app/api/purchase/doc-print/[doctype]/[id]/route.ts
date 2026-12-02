@@ -3,7 +3,7 @@
 // and prints. Its values are printed unescaped, as Frappe printed them, so the page may run no script and
 // load nothing from elsewhere (its images are inline).
 import { type NextRequest } from "next/server";
-import { screenBySegment } from "@/lib/purchase/doc/screens";
+import { printScreenBySegment as screenBySegment } from "@/lib/purchase/doc/screens";
 import { refusalPage } from "@/lib/purchase/pdf/refusal";
 import { docPrint } from "@/lib/purchase/print/doc-print";
 import { purchaseGate, purchaseRefusal } from "@/lib/purchase/server/gate";

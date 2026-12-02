@@ -10,6 +10,7 @@ import { db } from "@/lib/purchase/server/db";
 import { purchasePageGate } from "@/lib/purchase/server/page";
 import { blankReceipt, receiptFromGateEntry, receiptFromOrder, receiptReturnDoc } from "@/lib/purchase/stock/receipt-map";
 import { RECEIPT_CHILDREN } from "@/lib/purchase/stock/receipt-meta";
+import { receiptCopyDoc } from "@/lib/purchase/stock/receipt-copy";
 
 // A new Purchase Receipt (Phase II, owner 21-11-2026): blank (the list's Add Purchase Receipt), made
 // from a submitted PO (its Create › Purchase Receipt: ?purchase_order=<PO id>), as ERPNext's
@@ -26,7 +27,11 @@ export default async function NewPurchaseReceiptPage({ searchParams }: { searchP
   const fromGate = typeof sp.gate_entry === "string" ? sp.gate_entry : null;
   // Create › Purchase Return on a submitted receipt (?return_against=<receipt id>; 30-11-2026).
   const fromReceipt = typeof sp.return_against === "string" ? sp.return_against : null;
-  const made = fromReceipt ? await receiptReturnDoc(fromReceipt) : fromGate ? await receiptFromGateEntry(fromGate) : fromOrder ? await receiptFromOrder(fromOrder) : null;
+  // ⋯ › Duplicate (?duplicate=<id>) and a cancelled receipt's Amend (?amend=<id>) (final audit, 30-11-2026).
+  const duplicate = typeof sp.duplicate === "string" ? sp.duplicate : null;
+  const amend = typeof sp.amend === "string" ? sp.amend : null;
+  const made = amend ? await receiptCopyDoc(amend, "amend") : duplicate ? await receiptCopyDoc(duplicate, "duplicate")
+    : fromReceipt ? await receiptReturnDoc(fromReceipt) : fromGate ? await receiptFromGateEntry(fromGate) : fromOrder ? await receiptFromOrder(fromOrder) : null;
   const initial = made?.ok ? made.doc : await blankReceipt();
   const company = await db.purchaseCompany.findFirst({ where: { code: String(initial.company ?? "") }, select: { defaultCurrency: true } });
   const companyCurrency = company?.defaultCurrency ?? "INR";
@@ -46,6 +51,7 @@ export default async function NewPurchaseReceiptPage({ searchParams }: { searchP
         childLayouts={RECEIPT_CHILDREN}
         masters={await engineMasters(companyCurrency)}
         companyCurrency={companyCurrency}
+        amendFrom={amend && made?.ok ? amend : null}
       />
     </>
   );

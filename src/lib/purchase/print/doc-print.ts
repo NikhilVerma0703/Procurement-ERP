@@ -6,6 +6,7 @@
 import "server-only";
 import { loadDoc } from "../doc/list-data";
 import { layoutOf, type DocScreen } from "../doc/screens";
+import { masterChildren } from "./master-children";
 import { printPage, type PrintViewOptions } from "./receipt-print";
 import { LETTER_HEAD_LOGO, renderStandardPrint } from "./standard-print";
 import { printSystem, recordOf } from "./standard-print-data";
@@ -21,6 +22,8 @@ export async function docPrint(s: DocScreen, id: string, opts: PrintViewOptions 
   if (!loaded) return { ok: false, status: 404, title: "Not Found", error: `${s.doctype} not found` };
   // Print Settings on the old site: drafts printed (with "Draft" over them), cancelled documents did not.
   if (Number(loaded.doc.docstatus) === 2) return { ok: false, status: 403, title: "Not Permitted", error: "Not allowed to print cancelled documents" };
+  // A Buying master keeps its rows in tables of their own (the final Buying audit, 30-11-2026).
+  if (s.store.kind === "overlay") Object.assign(loaded.doc, await masterChildren(s.doctype, loaded.id));
   const tables = layoutOf(s).fields.filter((f) => f.fieldtype === "Table" || f.fieldtype === "Table MultiSelect").map((f) => f.fieldname);
   const record = recordOf(s.doctype, { ...loaded.doc, name: loaded.name }, tables);
   const body = renderStandardPrint(record, await printSystem(), {

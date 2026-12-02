@@ -13,3 +13,12 @@ export type PurchaseWriteResult<T> = { done: true; value: T } | { done: false; r
 export async function purchaseWrite<T>(_who: { name?: string | null; email?: string | null }, fn: () => Promise<T>): Promise<PurchaseWriteResult<T>> {
   return { done: true, value: await fn() };
 }
+
+/**
+ * Refuses a paid or outward call (the GST lookup) while an admin views the ERP as another login.
+ * STANDALONE: there is no "View as", so it always passes. AT THE MERGE: the Main ERP's
+ * assertNotViewingAs (lib/viewAsServer), which throws the refusal sentence.
+ */
+export async function assertNotViewingAs(_what: string): Promise<void> {
+  // standalone: nothing to refuse
+}

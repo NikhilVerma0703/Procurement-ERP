@@ -39,12 +39,15 @@ import { listViewKey } from "../list/RememberListView";
 import { usePopover } from "../ui/usePopover";
 import { FormContext, useFormState, type FormCtx } from "./context";
 import { DetailsTab } from "./DetailsTab";
+import { GetItemsDialog } from "./GetItemsDialog";
 import { ConfirmDialog } from "./Grid";
 import { AddressTab, ConnectionsTab, DropShipTab, MoreInfoTab, TermsTab } from "./OtherTabs";
 import { JumpToField } from "./JumpToField";
 import { dropEmptyRows } from "./rows";
 import { useTriggers } from "./triggers";
 import { UpdateItemsDialog } from "./UpdateItemsDialog";
+import { openRequestRowsAction, requestRowsAction } from "@/app/purchase/orders/get-items-actions";
+import { linkToMaterialRequests } from "@/lib/purchase/orders/link-material-request";
 
 type Tab = "details" | "address" | "dropship" | "terms" | "more" | "connections";
 
@@ -96,6 +99,8 @@ export function OrderForm({
   const [holding, setHolding] = useState(false);
   const [updatingItems, setUpdatingItems] = useState(false);
   const [jumping, setJumping] = useState(false);
+  // Get Items From › Material Request's dialog (the final Buying audit, 30-11-2026).
+  const [gettingItems, setGettingItems] = useState(false);
   const formRoot = useRef<HTMLDivElement>(null);
   const isNew = !doc.id;
 
@@ -212,6 +217,43 @@ export function OrderForm({
     }
   }, [f, doc.number]);
 
+  /**
+   * Get Items From › Material Request (map_current_doc, the final Buying audit of 30-11-2026): the picked requests' rows
+   * after the PO's own, a row with no item first dropped (the empty row a new PO starts with).
+   */
+  const getItems = useCallback(async (picked: { name: string; rowNames: string[] | null }[]) => {
+    const v = f.values;
+    const r = await requestRowsAction(picked, { company: v.company, taxCategory: v.taxCategory ?? null, transactionDate: v.transactionDate, setWarehouse: v.setWarehouse ?? null, conversionRate: Number(v.conversionRate) || 1 });
+    if (!r.ok) {
+      toast.error(r.error);
+      return false;
+    }
+    const keep = v.items.map((row, i) => ({ row, info: f.rowInfo[i] })).filter((x) => x.row.itemCode);
+    f.replaceRows("items", [...keep.map((x) => x.row), ...r.value.rows]);
+    [...keep.map((x) => x.info), ...r.value.rowInfo].forEach((info, i) => info && f.setRowInfo(i, info));
+    toast.success(`${r.value.rows.length} row${r.value.rows.length === 1 ? "" : "s"} added`);
+    return true;
+  }, [f]);
+
+  /** Tools › Link to Material Request (purchase_order.js; lib/purchase/orders/link-material-request.ts). */
+  const linkRequests = useCallback(async () => {
+    setBusy("link");
+    try {
+      const rows = f.values.items;
+      const codes = rows.filter((row) => row.itemCode && !row.materialRequest).map((row) => row.itemCode!);
+      const r = await openRequestRowsAction(codes);
+      if (!r.ok) return void toast.error(r.error);
+      const linked = linkToMaterialRequests(rows.map((row) => ({ ...row, qty: Number(row.qty) || 0, conversionFactor: Number(row.conversionFactor) || 1, itemCode: row.itemCode ?? null, materialRequest: row.materialRequest ?? null, materialRequestItem: row.materialRequestItem ?? null })), r.value);
+      if (!linked.changed) return void toast("No open Material Request for these items");
+      const info = f.rowInfo;
+      f.replaceRows("items", linked.rows);
+      linked.sources.forEach((from, i) => info[from] && f.setRowInfo(i, info[from]));
+      for (const m of linked.messages) toast(m);
+    } finally {
+      setBusy(null);
+    }
+  }, [f]);
+
   /** ⋯ › Links: the documents linked with this PO, on its Connections tab. */
   const showLinks = useCallback(() => {
     setTab("connections");
@@ -310,6 +352,8 @@ export function OrderForm({
             onLinks={showLinks}
             onCopy={() => void copyToClipboard()}
             onUpdateRates={() => void updateRates()}
+            onGetFromRequests={() => setGettingItems(true)}
+            onLinkRequests={() => void linkRequests()}
             onMakeReceipt={() => doc.id && router.push(receiptNewPath(doc.id))}
           />
         </div>
@@ -360,6 +404,7 @@ export function OrderForm({
       )}
 
       {confirm && <ConfirmDialog message={confirm.message} yesLabel={confirm.yes} busy={Boolean(busy)} onNo={() => setConfirm(null)} onYes={() => void confirm.run()} />}
+      {gettingItems && <GetItemsDialog company={f.values.company} onClose={() => setGettingItems(false)} onGet={getItems} />}
       {jumping && <JumpToField root={formRoot.current} onTab={(key) => setTab(key as Tab)} onClose={() => setJumping(false)} />}
       {updatingItems && (
         <UpdateItemsDialog
@@ -413,6 +458,9 @@ function Buttons(p: {
   onLinks: () => void;
   onCopy: () => void;
   onUpdateRates: () => void;
+  /** Get Items From › Material Request; Tools › Link to Material Request (the final Buying audit, 30-11-2026). */
+  onGetFromRequests: () => void;
+  onLinkRequests: () => void;
   onMakeReceipt: () => void;
 }) {
   const { f, isNew, busy } = p;
@@ -441,8 +489,10 @@ function Buttons(p: {
     !isNew && a.has("delete") && { label: "Delete", run: p.onDelete, danger: true },
     f.allowed.has("save") || isNew ? { label: "New Purchase Order", run: p.onNew } : null,
   ].filter(Boolean) as { label: string; run: () => void; danger?: boolean }[];
-  // purchase_order.js: Tools on a draft (Link to Material Request belongs to Material Requests, not in this module).
-  const tools = doc.docStatus === "Draft" && f.editable ? [{ label: "Update Rate as per Last Purchase", run: p.onUpdateRates }] : [];
+  // purchase_order.js add_from_mappers, on a draft: Get Items From › Material Request (Supplier Quotation is not offered:
+  // none was ever made), and Tools › Update Rate as per Last Purchase, Link to Material Request.
+  const getFrom = doc.docStatus === "Draft" && f.editable ? [{ label: "Material Request", run: p.onGetFromRequests }] : [];
+  const tools = doc.docStatus === "Draft" && f.editable ? [{ label: "Update Rate as per Last Purchase", run: p.onUpdateRates }, { label: "Link to Material Request", run: p.onLinkRequests }] : [];
   // purchase_order.js: Create › Purchase Receipt on a submitted PO still to be received (the Create group is the primary button).
   const create = doc.docStatus === "Submitted" && a.has("makeReceipt") && !f.dirty ? [{ label: "Purchase Receipt", run: p.onMakeReceipt }] : [];
 
@@ -453,7 +503,8 @@ function Buttons(p: {
           Update Items
         </button>
       )}
-      {tools.length > 0 && <Menu label="Tools" items={tools} disabled={Boolean(busy)} busy={busy === "rates"} />}
+      {getFrom.length > 0 && <Menu label="Get Items From" items={getFrom} disabled={Boolean(busy)} />}
+      {tools.length > 0 && <Menu label="Tools" items={tools} disabled={Boolean(busy)} busy={busy === "rates" || busy === "link"} />}
       {status.length > 0 && !f.dirty && <Menu label="Status" items={status} disabled={Boolean(busy)} />}
       {create.length > 0 && <Menu label="Create" items={create} disabled={Boolean(busy)} />}
       {!isNew && doc.id && (

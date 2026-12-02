@@ -1,0 +1,77 @@
+{
+ "doctype": "Item Quality Inspection Parameter",
+ "module": "Stock",
+ "istable": true,
+ "issingle": false,
+ "isSubmittable": false,
+ "autoname": "hash",
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "DESC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "specification",
+   "fieldtype": "Link",
+   "label": "Parameter",
+   "options": "Quality Inspection Parameter",
+   "reqd": true,
+   "inListView": true
+  },
+  {
+   "fieldname": "parameter_group",
+   "fieldtype": "Link",
+   "label": "Parameter Group",
+   "options": "Quality Inspection Parameter Group",
+   "readOnly": true,
+   "fetchFrom": "specification.parameter_group"
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Data",
+   "label": "Acceptance Criteria Value",
+   "dependsOn": "eval:(!doc.formula_based_criteria && !doc.numeric)",
+   "inListView": true
+  },
+  {
+   "fieldname": "numeric",
+   "fieldtype": "Check",
+   "label": "Numeric",
+   "inListView": true,
+   "default": "1"
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "min_value",
+   "fieldtype": "Float",
+   "label": "Minimum Value",
+   "dependsOn": "eval:(!doc.formula_based_criteria && doc.numeric)",
+   "inListView": true
+  },
+  {
+   "fieldname": "max_value",
+   "fieldtype": "Float",
+   "label": "Maximum Value",
+   "dependsOn": "eval:(!doc.formula_based_criteria && doc.numeric)",
+   "inListView": true
+  },
+  {
+   "fieldname": "formula_based_criteria",
+   "fieldtype": "Check",
+   "label": "Formula Based Criteria"
+  },
+  {
+   "fieldname": "acceptance_formula",
+   "fieldtype": "Code",
+   "label": "Acceptance Criteria Formula",
+   "options": "PythonExpression",
+   "dependsOn": "formula_based_criteria",
+   "description": "Simple Python formula applied on Reading fields.<br> Numeric eg. 1: <b>reading_1 &gt; 0.2 and reading_1 &lt; 0.5</b><br>\nNumeric eg. 2: <b>mean &gt; 3.5</b> (mean of populated fields)<br>\nValue based eg.:  <b>reading_value in (\"A\", \"B\", \"C\")</b>"
+  }
+ ]
+}

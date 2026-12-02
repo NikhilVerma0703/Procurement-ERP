@@ -88,6 +88,7 @@ export function ReceiptMenus({ id, status, modified, ledgerHref, stockEntryHref,
               item(e.label, () => (e.href ? router.push(e.href) : e.run?.())),
             )}
             {item("Print", () => router.push(printHref))}
+            {canWrite && item("Duplicate", () => router.push(`${newHref}?duplicate=${encodeURIComponent(id)}`))}
             {item("Copy to Clipboard", copy)}
             {item("Reload", () => router.refresh())}
             {canWrite && item("New Purchase Receipt", () => router.push(newHref))}

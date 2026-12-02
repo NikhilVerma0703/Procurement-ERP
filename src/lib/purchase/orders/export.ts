@@ -58,7 +58,6 @@ export async function buildOrdersWorkbook(q: ListQuery, ids?: readonly string[])
     { header: "Amount", key: "amount", width: 16, style: { numFmt: MONEY } },
     { header: "Required By", key: "requiredBy", width: 12, style: { numFmt: DATE } },
     { header: "Received Qty", key: "receivedQty", width: 12, style: { numFmt: "#,##0.###" } },
-    { header: "Warehouse", key: "warehouse", width: 28 },
   ];
 
   for (const o of orders) {
@@ -95,7 +94,6 @@ export async function buildOrdersWorkbook(q: ListQuery, ids?: readonly string[])
         amount: num(i.amount),
         requiredBy: i.scheduleDate,
         receivedQty: num(i.receivedQty),
-        warehouse: i.warehouse?.code ?? null,
       });
     }
   }

@@ -15,12 +15,15 @@ import { formatCount, formatCurrency, formatFloat } from "@/lib/purchase/format"
 export interface ReportColumn {
   key: string;
   label: string;
-  kind: "text" | "float" | "currency" | "datetime";
+  kind: "text" | "float" | "currency" | "datetime" | "date" | "int";
   width?: number;
   /** "in" shows positive values green, "out" non-zero values red (the reports' formatters). */
   tone?: "in" | "out";
-  /** The value names a record with a page here: the row's item (row.itemHref) or voucher (row.voucherHref). */
-  link?: "item" | "voucher";
+  /**
+   * The value names a record with a page here: the row's item (row.itemHref) or voucher (row.voucherHref);
+   * "self": this column's own page, row[`${key}Href`] (a batch, a warehouse, a request).
+   */
+  link?: "item" | "voucher" | "self";
   /** A tree report's first column: indented by the row's depth (row.indent). */
   tree?: boolean;
 }
@@ -28,7 +31,7 @@ export interface ReportColumn {
 /** The page a linked value opens (worked out on the server, by record ID); null where there is none yet. */
 function hrefOf(c: ReportColumn, row: Record<string, unknown>): string | null {
   if (!c.link || row.opening) return null;
-  const href = c.link === "item" ? row.itemHref : row.voucherHref;
+  const href = c.link === "item" ? row.itemHref : c.link === "self" ? row[`${c.key}Href`] : row.voucherHref;
   return typeof href === "string" ? href : null;
 }
 
@@ -39,6 +42,11 @@ function show(c: ReportColumn, v: unknown): string {
   if (c.kind === "float") return formatFloat(v as number);
   if (c.kind === "currency") return formatCurrency(v as number, { symbol: "₹" });
   if (c.kind === "text") return String(v);
+  if (c.kind === "int") return formatCount(Number(v));
+  if (c.kind === "date") {
+    const s = String(v);
+    return /^\d{4}-\d{2}-\d{2}/.test(s) ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : s;
+  }
   if (c.kind === "datetime") {
     const s = String(v);
     return `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)} ${s.slice(11, 19)}`.trim();
@@ -107,7 +115,7 @@ export function ReportTable({ columns, rows, total, empty = "Nothing to show" }:
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const shown = useMemo(() => rows.slice(page * PAGE, page * PAGE + PAGE), [rows, page]);
   if (!rows.length) return <p className="p-6 text-sm text-gray-500">{empty}</p>;
-  const right = (c: ReportColumn) => c.kind === "float" || c.kind === "currency";
+  const right = (c: ReportColumn) => c.kind === "float" || c.kind === "currency" || c.kind === "int";
   const tone = (c: ReportColumn, v: unknown) =>
     c.tone === "in" && Number(v) > 0 ? "text-green-700" : c.tone === "out" && Number(v) !== 0 && v !== null && v !== "" ? "text-red-600" : "";
   return (

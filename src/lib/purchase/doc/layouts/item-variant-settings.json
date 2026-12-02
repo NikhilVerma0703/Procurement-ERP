@@ -1,0 +1,43 @@
+{
+ "doctype": "Item Variant Settings",
+ "module": "Stock",
+ "istable": false,
+ "issingle": true,
+ "isSubmittable": false,
+ "autoname": null,
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "DESC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "section_break_3",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "do_not_update_variants",
+   "label": "Do not update variants on save",
+   "fieldtype": "Check",
+   "description": "Fields will be copied over only at time of creation."
+  },
+  {
+   "fieldname": "allow_rename_attribute_value",
+   "label": "Allow Rename Attribute Value",
+   "fieldtype": "Check",
+   "description": "Rename Attribute Value in Item Attribute."
+  },
+  {
+   "fieldname": "copy_fields_to_variant",
+   "label": "Copy Fields to Variant",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "fields",
+   "label": "Fields",
+   "fieldtype": "Table",
+   "options": "Variant Field"
+  }
+ ]
+}

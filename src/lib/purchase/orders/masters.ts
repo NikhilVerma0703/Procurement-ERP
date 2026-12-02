@@ -7,6 +7,8 @@ import "server-only";
 import { addressDisplay, contactDisplay, placeOfSupply } from "../address";
 import type { PaymentTermInput } from "../calc/schedule";
 import { db } from "../server/db";
+import { STOCK_DEFAULT_WAREHOUSE } from "../stock/stock-settings";
+import { factorFromTable, type UnitTableRow } from "./unit-factors";
 import { ADD_DEDUCT_KEYS, CHARGE_TYPE_KEYS, TAX_CATEGORY_KEYS, labelOf } from "./labels";
 import type { TaxRowValues } from "./form-schema";
 
@@ -283,6 +285,18 @@ function pickItemTaxTemplate(
   return match?.itemTaxTemplate.code ?? null;
 }
 
+/**
+ * Stock Settings' Default Warehouse when it is an enabled, non-group warehouse of the company — get_item_warehouse's
+ * last step, so a stock row with no Set Warehouse and no item default still names a warehouse (owner, 1 Dec 2026).
+ */
+export async function stockDefaultWarehouse(company: string): Promise<string | null> {
+  const w = await db.purchaseWarehouse.findUnique({
+    where: { code: STOCK_DEFAULT_WAREHOUSE },
+    select: { code: true, disabled: true, isGroup: true, company: { select: { code: true } } },
+  });
+  return w && !w.disabled && !w.isGroup && w.company?.code === company ? w.code : null;
+}
+
 export async function itemDetails(code: string, ctx: ItemContext): Promise<ItemDetails | null> {
   const item = await db.purchaseItem.findUnique({
     where: { code },
@@ -314,7 +328,7 @@ export async function itemDetails(code: string, ctx: ItemContext): Promise<ItemD
     uom,
     conversionFactor: factor,
     itemTaxTemplate: pickItemTaxTemplate(item.taxes, ctx.taxCategory, ctx.transactionDate),
-    warehouse: ctx.setWarehouse ?? d?.defaultWarehouse?.code ?? null,
+    warehouse: ctx.setWarehouse ?? d?.defaultWarehouse?.code ?? (item.isStockItem ? await stockDefaultWarehouse(ctx.company) : null),
     expenseAccount: d?.expenseAccount?.code ?? null,
     costCenter: d?.buyingCostCenter?.code ?? company?.costCenter ?? null,
     weightPerUnit: num(item.weightPerUnit),
@@ -323,13 +337,20 @@ export async function itemDetails(code: string, ctx: ItemContext): Promise<ItemD
   };
 }
 
-/** The UOM conversion factor of an item for a UOM (1 for its stock UOM). */
+/**
+ * The UOM conversion factor of an item for a UOM (1 for its stock UOM): the item's own conversion table, else
+ * the UOM Conversion Factor table between the unit and the item's stock unit (get_uom_conv_factor), so a unit
+ * the item does not list yet (owner, 1 Dec 2026: "give all units access to add") still gets its factor when it
+ * is known; else null, and the row's factor stays for the user to set.
+ */
 export async function uomFactor(itemCode: string, uom: string): Promise<number | null> {
   const item = await db.purchaseItem.findUnique({ where: { code: itemCode }, include: { uomConversions: true } });
   if (!item) return null;
   if (uom === item.stockUom) return 1;
   const c = item.uomConversions.find((x) => x.uom === uom);
-  return c ? num(c.conversionFactor) : null;
+  if (c) return num(c.conversionFactor);
+  const rows = await db.purchaseDocument.findMany({ where: { doctype: "UOM Conversion Factor" }, select: { legacy: true } });
+  return factorFromTable(rows.map((r) => (r.legacy ?? {}) as UnitTableRow), uom, item.stockUom);
 }
 
 /** A Payment Terms Template's terms, for the Payment Schedule. */

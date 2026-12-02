@@ -130,6 +130,22 @@ const LIST_INDICATORS: Record<string, (doc: Doc) => Indicator | null> = {
     const s = str(doc.status);
     return { label: s, colour: colours[s] ?? "gray", filter: `status,=,${s}` };
   },
+  // batch_list.js (served 30-11-2026): Disabled, Empty, Expired (expiry on or before today), Active.
+  Batch: (doc) => {
+    if (num(doc.disabled)) return { label: "Disabled", colour: "gray", filter: "disabled,=,1" };
+    if (!num(doc.batch_qty)) return { label: "Empty", colour: "gray", filter: "batch_qty,=,0|disabled,=,0" };
+    if (doc.expiry_date && str(doc.expiry_date) <= siteToday()) return { label: "Expired", colour: "red", filter: `expiry_date,<=,${siteToday()}|batch_qty,>,0|disabled,=,0` };
+    return { label: "Active", colour: "green", filter: "batch_qty,>,0|disabled,=,0" };
+  },
+  // serial_no_list.js (served 30-11-2026): Delivered, Expired (warranty on or before today), Inactive (no warehouse), Active.
+  "Serial No": (doc) => {
+    if (doc.delivery_document_type) return { label: "Delivered", colour: "green", filter: "delivery_document_type,is,set" };
+    if (doc.warranty_expiry_date && str(doc.warranty_expiry_date) <= siteToday()) {
+      return { label: "Expired", colour: "red", filter: `warranty_expiry_date,<=,${siteToday()}|delivery_document_type,is,not set` };
+    }
+    if (!doc.warehouse) return { label: "Inactive", colour: "gray", filter: "warehouse,is,not set" };
+    return { label: "Active", colour: "green", filter: "delivery_document_type,is,not set" };
+  },
   "Delivery Trip": (doc) => {
     const s = str(doc.status);
     if (s === "Cancelled" || s === "Draft") return { label: s, colour: "red", filter: `status,=,${s}` };

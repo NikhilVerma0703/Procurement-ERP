@@ -1,0 +1,55 @@
+{
+ "doctype": "UOM Conversion Factor",
+ "module": "Setup",
+ "istable": false,
+ "issingle": false,
+ "isSubmittable": false,
+ "autoname": "MAT-UOM-CNV-.#####",
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "DESC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "category",
+   "label": "Category",
+   "fieldtype": "Link",
+   "options": "UOM Category",
+   "reqd": true,
+   "inListView": true,
+   "inStandardFilter": true
+  },
+  {
+   "fieldname": "section_break_2",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "from_uom",
+   "label": "From",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "reqd": true,
+   "inListView": true,
+   "inStandardFilter": true
+  },
+  {
+   "fieldname": "to_uom",
+   "label": "To",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "reqd": true,
+   "inListView": true,
+   "inStandardFilter": true
+  },
+  {
+   "fieldname": "value",
+   "label": "Value",
+   "fieldtype": "Float",
+   "reqd": true,
+   "inListView": true,
+   "precision": "9"
+  }
+ ]
+}

@@ -6,8 +6,10 @@
 // Pure.
 
 import { siteToday } from "../format";
+import { PURCHASE_PATHS } from "../routes";
 import { isTable, LAYOUT_TYPES, type DoctypeLayout, type LayoutField } from "./layout";
 import { dependsOn } from "./depends-on";
+import { TOOL_ROW_DETAIL_FIELDS, toolLookup, toolRecompute, toolRowAfterChange } from "../stock/tool-form";
 
 type Doc = Record<string, unknown>;
 
@@ -70,10 +72,22 @@ export function formRules(doctype: string, doc: Doc, isNew: boolean) {
     for (const [on, table] of [["Item Code", "items"], ["Item Group", "item_groups"], ["Brand", "brands"]] as const) (doc.apply_on === on ? reqd : notReqd).add(table);
     options.applicable_for = ["", ...(num(doc.selling) ? ["Customer", "Customer Group", "Territory", "Sales Partner", "Campaign"] : []), ...(num(doc.buying) ? ["Supplier", "Supplier Group"] : [])].join("\n");
   }
+  // warehouse.js (as served 30-11-2026): Is Group and Company are never typed on the form (toggle_enable false; the
+  // tree's dialog and Convert to Group / Ledger set a group); Warehouse Name is shown only on a new one.
+  // (On a new one the tree's dialog gives Is Group and the parent's company, so they are kept there.)
+  if (doctype === "Warehouse" && !isNew) {
+    locked.add("company");
+    locked.add("is_group");
+    locked.add("warehouse_name");
+  }
+  // serial_no.json: the item is set once.
+  if (doctype === "Serial No" && !isNew) locked.add("item_code");
   // product_bundle.js: the parent item is chosen once.
   if (doctype === "Product Bundle" && !isNew) locked.add("new_item_code");
   // item_group.js set_root_readonly: "This is a root item group and cannot be edited."
   if (doctype === "Item Group" && !isNew && !str(doc.parent_item_group)) readOnly = true;
+  // supplier_group.js set_root_readonly: "This is a root supplier group and cannot be edited."
+  if (doctype === "Supplier Group" && !isNew && !str(doc.parent_supplier_group)) readOnly = true;
   return { reqd, notReqd, locked, options, readOnly };
 }
 
@@ -113,6 +127,7 @@ export const LINK_LOOKUP: Readonly<Record<string, string>> = {
   UOM: "uom",
   Country: "country",
   "Supplier Group": "supplierGroup",
+  "Payment Terms Template": "paymentTermsTemplate",
   "GST HSN Code": "hsnCode",
   "Item Tax Template": "itemTaxTemplate",
   "Tax Category": "taxCategory",
@@ -121,6 +136,9 @@ export const LINK_LOOKUP: Readonly<Record<string, string>> = {
   Batch: "batch",
   "Purchase Order": "purchaseOrder",
   "Stock Entry Type": "stockEntryType",
+  Brand: "brand",
+  "UOM Category": "uomCategory",
+  "Warehouse Type": "warehouseType",
 };
 
 export interface LinkLookup {
@@ -130,8 +148,13 @@ export interface LinkLookup {
 
 /** What a Link searches on this form (the form scripts' set_query, then the DocType's own search). */
 export function lookupFor(doctype: string, table: string | null, f: LayoutField, doc: Doc, row?: Doc): LinkLookup | null {
+  // The Tools card's forms (stock/tool-form.ts), Dynamic Links included.
+  const tool = toolLookup(doctype, table, f, doc, row);
+  if (tool !== undefined) return tool;
   if (f.fieldtype !== "Link" || !f.options) return null;
   if (doctype === "Item Group" && table === null && f.fieldname === "parent_item_group") return { type: "parentItemGroup", params: { exclude: str(doc.item_group_name) || null } };
+  // supplier_group.js: the parent is a group, and not the group itself.
+  if (doctype === "Supplier Group" && table === null && f.fieldname === "parent_supplier_group") return { type: "parentSupplierGroup", params: { exclude: str(doc.supplier_group_name) || null } };
   if (doctype === "Item Price" && f.fieldname === "item_code") return { type: "stdItem", params: { variants: "0" } };
   if (doctype === "Item Price" && f.fieldname === "batch_no") return { type: "batch", params: { item: str(doc.item_code) || null } };
   if (doctype === "Item Alternative" && f.fieldname === "item_code") return { type: "alternativeItem" };
@@ -139,6 +162,13 @@ export function lookupFor(doctype: string, table: string | null, f: LayoutField,
   if (doctype === "Pricing Rule" && f.fieldname === "for_price_list") {
     return { type: "anyPriceList", params: { buying: num(doc.buying) ? "1" : null, selling: num(doc.selling) ? "1" : null, currency: str(doc.currency) || null } };
   }
+  // warehouse.js: the parent is a group of the same company, not the warehouse itself.
+  // batch.js / serial_no.js: item_query for stock items with batches / serial numbers.
+  if (doctype === "Batch" && table === null && f.fieldname === "item") return { type: "stdItem", params: { stock: "1", batch: "1" } };
+  if (doctype === "Serial No" && table === null && f.fieldname === "item_code") return { type: "stdItem", params: { stock: "1", serial: "1" } };
+  // warehouse.js: an in-transit warehouse is a non-group Transit warehouse of the company.
+  if (doctype === "Warehouse" && table === null && f.fieldname === "default_in_transit_warehouse") return { type: "warehouse", params: { company: str(doc.company) || null, type: "Transit" } };
+  if (doctype === "Warehouse" && table === null && f.fieldname === "parent_warehouse") return { type: "parentWarehouse", params: { company: str(doc.company) || null, exclude: str(doc.name) || null } };
   if (doctype === "Shipping Rule" && f.fieldname === "account") return { type: "account", params: { company: str(doc.company) || null } };
   const type = LINK_LOOKUP[f.options];
   if (!type) return null;
@@ -178,10 +208,13 @@ export const ROW_DETAIL_FIELDS: Readonly<Record<string, Readonly<Record<string, 
   "Material Request": { items: ["item_code", "uom", "warehouse"] },
   // stock_entry.js: item_code, uom, s_warehouse, t_warehouse, qty ask again (the rate depends on the quantity).
   "Stock Entry": { items: ["item_code", "uom", "s_warehouse", "t_warehouse", "qty"] },
+  ...TOOL_ROW_DETAIL_FIELDS,
 };
 
 /** A row's own arithmetic as the form did it (Stock Qty = Qty × UOM Conversion Factor). */
 export function rowAfterChange(doctype: string, table: string, row: Doc, fieldname: string): Doc {
+  const tool = toolRowAfterChange(doctype, table, row, fieldname);
+  if (tool) return tool;
   if (doctype === "Stock Entry" && table === "items" && ["qty", "conversion_factor", "basic_rate"].includes(fieldname)) {
     const transfer = Math.round(num(row.qty) * num(row.conversion_factor || 1) * 1e9) / 1e9;
     const basic = Math.round(transfer * num(row.basic_rate) * 1e3) / 1e3;
@@ -222,11 +255,27 @@ export function afterChange(doctype: string, doc: Doc, fieldname: string): Doc {
 }
 
 /** The custom buttons of the form (item_group.js, price_list.js): label and where it goes. */
-export function formButtons(doctype: string, name: string | null, paths: { itemGroups: string; items: string; itemPrices: string }): { label: string; href: string }[] {
+/** A form's custom button: a page it opens, or an action the server runs on the record (doc-actions formButtonAction). */
+export type FormButton = { label: string; href: string; action?: undefined } | { label: string; action: FormButtonAction; href?: undefined };
+export type FormButtonAction = "warehouseConvert" | "warehouseToggle";
+
+export function formButtons(doctype: string, name: string | null, paths: { itemGroups: string; items: string; itemPrices: string }, doc?: Doc): FormButton[] {
   if (doctype === "Item Group") {
     return [{ label: "Item Group Tree", href: `${paths.itemGroups}?view=tree` }, ...(name ? [{ label: "Items", href: `${paths.items}?item_group=${encodeURIComponent(name)}` }] : [])];
   }
   if (doctype === "Price List" && name) return [{ label: "Add / Edit Prices", href: `${paths.itemPrices}?price_list=${encodeURIComponent(name)}` }];
+  // warehouse.js: "Stock Balance" (the report for this warehouse); batch.js: "View Ledger" (from 01-01-2000).
+  if (doctype === "Warehouse" && name) {
+    const company = str(doc?.company);
+    // warehouse.js refresh, in its order: Enable / Disable, Stock Balance, Convert to Ledger / Group.
+    return [
+      { label: num(doc?.disabled) ? "Enable" : "Disable", action: "warehouseToggle" },
+      { label: "Stock Balance", href: `${PURCHASE_PATHS.stockBalance}?warehouse=${encodeURIComponent(name)}${company ? `&company=${encodeURIComponent(company)}` : ""}` },
+      { label: num(doc?.is_group) ? "Convert to Ledger" : "Convert to Group", action: "warehouseConvert" },
+    ];
+  }
+  // batch.js: View Ledger opens the Stock Ledger for the batch (its other filters at their defaults).
+  if (doctype === "Batch" && name) return [{ label: "View Ledger", href: `${PURCHASE_PATHS.stockLedger}?batch_no=${encodeURIComponent(name)}` }];
   return [];
 }
 
@@ -235,6 +284,8 @@ export function formButtons(doctype: string, name: string | null, paths: { itemG
  * set_total_amount …); the server works them out again on save.
  */
 export function recompute(doctype: string, doc: Doc): Doc {
+  const tool = toolRecompute(doctype, doc);
+  if (tool) return tool;
   if (doctype !== "Stock Entry") return doc;
   const rows = Array.isArray(doc.items) ? (doc.items as Doc[]) : [];
   const r3 = (n: number) => Math.round(n * 1e3) / 1e3;

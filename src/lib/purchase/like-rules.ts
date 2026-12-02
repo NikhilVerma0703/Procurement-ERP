@@ -39,6 +39,27 @@ export const LIKE_DOCTYPE = {
   deliveryNotes: "Delivery Note",
   pickLists: "Pick List",
   deliveryTrips: "Delivery Trip",
+  // Stock › Settings and Serial No and Batch (doc/screens-stock.ts, 30-11-2026).
+  warehouses: "Warehouse",
+  uoms: "UOM",
+  brands: "Brand",
+  itemAttributes: "Item Attribute",
+  uomConversionFactors: "UOM Conversion Factor",
+  uomCategories: "UOM Category",
+  warehouseTypes: "Warehouse Type",
+  serialNos: "Serial No",
+  batches: "Batch",
+  stockSettings: "Stock Settings",
+  itemVariantSettings: "Item Variant Settings",
+  // The Tools card and Defects (final audit, 30-11-2026).
+  stockReconciliations: "Stock Reconciliation",
+  landedCostVouchers: "Landed Cost Voucher",
+  packingSlips: "Packing Slip",
+  qualityInspections: "Quality Inspection",
+  qualityInspectionTemplates: "Quality Inspection Template",
+  defects: "Defects",
+  // The final Buying audit (30-11-2026).
+  supplierGroups: "Supplier Group",
 } as const;
 export type LikeKind = keyof typeof LIKE_DOCTYPE;
 export const isLikeKind = (k: string): k is LikeKind => Object.prototype.hasOwnProperty.call(LIKE_DOCTYPE, k);

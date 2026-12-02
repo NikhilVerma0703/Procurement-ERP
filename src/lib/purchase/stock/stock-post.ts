@@ -198,16 +198,49 @@ function freshLegacy(e: PostEntry & { name: string }, who: { email: string; stam
 /**
  * One posting at a time: two receipts submitted together must not both value from the same previous
  * entry (ERPNext locked the item's rows for update). Held until the caller's transaction ends.
+ *
+ * ERP merge review, 25 Nov 2026 (C2, G): exported, and taken by every writer of what a Bin is made
+ * of — a receipt's submit and cancel (the PO's received quantities and the ledger), a PO's
+ * transitions (its ordered quantities) — so each reads what the one before it committed. One lock
+ * order for all of them: the receipt's own row, then this lock, then the purchase_orders rows (then
+ * the Gate Entry the receipt names, FOR NO KEY UPDATE). A PO transition therefore takes it BEFORE
+ * its PO row (orders/transitions.ts onOrder). A gate entry's submit and cancel never take it: they
+ * lock their own row and hold the PO's FOR KEY SHARE, which a receipt's update of the PO does not
+ * wait for. Re-entrant: taking it twice in one transaction is harmless.
  */
-async function lockLedger(tx: Tx) {
+export async function lockLedger(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('purchase_stock_ledger'))`;
+}
+
+/**
+ * ERP merge review, 25 Nov 2026 (E): a posting time as the ledger keeps it, HH:MM:SS or
+ * HH:MM:SS.ffffff. The receipt form takes H:MM, HH:MM, H:MM:SS and HH:MM:SS with up to six
+ * fractional digits (doc/store.ts, the Time rule), as Frappe's get_time read them, and a draft is
+ * stored as typed; the ledger's parse (migrate/convert.ts localDateTime) needs the full form. Null
+ * for what is not a time of day (validate_posting_time: "Invalid Posting Time").
+ */
+export function normalPostingTime(v: unknown): string | null {
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?$/.exec(typeof v === "string" ? v.trim() : "");
+  if (!m) return null;
+  const [h, mi, s] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  if (h > 23 || mi > 59 || s > 59) return null;
+  const two = (x: number) => String(x).padStart(2, "0");
+  return `${two(h)}:${two(mi)}:${two(s)}${m[4] ? `.${m[4].padEnd(6, "0")}` : ""}`;
 }
 
 const pairKey = (e: { itemCode: string; warehouse: string }) => `${e.itemCode}\u0000${e.warehouse}`;
 
 /** Post new entries (a submission), in the order given, each pair's later entries valued again. */
-export async function postEntries(tx: Tx, entries: PostEntry[], who: { email: string; now: Date }): Promise<void> {
+export async function postEntries(tx: Tx, entriesIn: PostEntry[], who: { email: string; now: Date }): Promise<void> {
   await lockLedger(tx);
+  // ERP merge review, 25 Nov 2026 (E): the one parse point of a posting time — "10:30" or "9:30:00"
+  // (a draft saved before receipt-save.ts checked it) is posted as 10:30:00; what is no time at all
+  // is refused for the user instead of crashing the submission.
+  const entries = entriesIn.map((e) => {
+    const postingTime = normalPostingTime(e.postingTime);
+    if (!postingTime) throw new StockPostingError(`Invalid Posting Time: ${e.postingTime || "(empty)"}`);
+    return { ...e, postingTime };
+  });
   const stamp = siteDateTime(who.now);
   const groups = new Map<string, PostEntry[]>();
   for (const e of entries) groups.set(pairKey(e), [...(groups.get(pairKey(e)) ?? []), e]);
@@ -222,8 +255,8 @@ export async function postEntries(tx: Tx, entries: PostEntry[], who: { email: st
       const createdAt = new Date(who.now.getTime() + tick++);
       const legacy = freshLegacy({ ...e, name }, { email: who.email, stamp }, false);
       const row: LedgerRow = {
-        id: "", name, at, createdAt, voucherType: e.voucherType, voucherNo: e.voucherNo, actualQty: e.actualQty, qtyAfter: 0, incomingRate: e.incomingRate,
-        outgoingRate: e.outgoingRate ?? 0, valuationRate: 0, stockValue: 0, stockValueDifference: 0, stockQueue: null, batchNo: null, serialNo: null,
+        id: "", name, at, createdAt, voucherType: e.voucherType, voucherNo: e.voucherNo, actualQty: e.actualQty, qtyAfter: e.qtyAfterTransaction ?? 0, incomingRate: e.incomingRate,
+        outgoingRate: e.outgoingRate ?? 0, valuationRate: e.valuationRate ?? 0, stockValue: 0, stockValueDifference: 0, stockQueue: null, batchNo: null, serialNo: null,
         company: e.company, recalculateRate: false, dependant: null, legacy, fresh: { ...e, name },
       };
       // after every entry at or before its posting instant (and, at the same instant, created before it)
@@ -294,8 +327,21 @@ export async function cancelEntries(tx: Tx, voucherType: string, voucherNo: stri
  * A Bin as ERPNext kept it: actual qty, value and rate from the last ledger entry; ordered qty from the
  * open Purchase Orders' lines for this warehouse (get_ordered_qty); projected qty from them all.
  */
-export async function refreshBin(tx: Tx, itemCode: string, warehouse: string, who: { email: string; stamp: string }): Promise<void> {
-  const [last] = await tx.$queryRaw<{ qty: number; rate: number; value: number }[]>`
+export async function refreshBin(
+  tx: Tx,
+  itemCode: string,
+  warehouse: string,
+  who: { email: string; stamp: string },
+  opts: { ordersOnly?: boolean } = {},
+): Promise<void> {
+  // ERP merge review, 25 Nov 2026 (G): a PO action (orders/bins.ts) asks for ordersOnly — ERPNext's
+  // update_ordered_qty changed a Bin's ordered and projected qty only, keeping its own actual qty, rate
+  // and value; a Bin it had to make (get_bin) is made here from the ledger, as a posting makes one.
+  const existing = await tx.purchaseBin.findFirst({ where: { itemCode, warehouseCode: warehouse } });
+  const keep = Boolean(opts.ordersOnly && existing);
+  const [last] = keep
+    ? [undefined]
+    : await tx.$queryRaw<{ qty: number; rate: number; value: number }[]>`
     SELECT qty_after_transaction::float8 AS qty, valuation_rate::float8 AS rate, stock_value::float8 AS value
     FROM purchase_stock_ledger_entries
     WHERE item_code = ${itemCode} AND warehouse_code = ${warehouse} AND NOT is_cancelled AND doc_status <> 'Cancelled'
@@ -305,10 +351,10 @@ export async function refreshBin(tx: Tx, itemCode: string, warehouse: string, wh
     FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.order_id JOIN purchase_warehouses w ON w.id = i.warehouse_id
     WHERE i.item_code = ${itemCode} AND w.code = ${warehouse} AND i.qty > i.received_qty AND o.doc_status = 'Submitted'
       AND o.status NOT IN ('Closed', 'Delivered') AND NOT i.delivered_by_supplier`;
-  const bin = await tx.purchaseBin.findFirst({ where: { itemCode, warehouseCode: warehouse } });
+  const bin = existing;
   const old = ((bin?.legacy ?? {}) as Record<string, string | null>);
   const n = (k: string) => Number(old[k] ?? 0) || 0;
-  const actual = last?.qty ?? 0;
+  const actual = keep ? n("actual_qty") : last?.qty ?? 0;
   const orderedQty = flt(ordered ?? 0, 9);
   const projected = actual + orderedQty + n("indented_qty") + n("planned_qty") - n("reserved_qty") - n("reserved_qty_for_production") - n("reserved_qty_for_sub_contract") - n("reserved_qty_for_production_plan");
   const name = bin?.erpnextName ?? newRowName();
@@ -318,7 +364,9 @@ export async function refreshBin(tx: Tx, itemCode: string, warehouse: string, wh
     _user_tags: null, _comments: null, _assign: null, _liked_by: null,
     ...old,
     name, item_code: itemCode, warehouse, actual_qty: dbDecimal(actual), ordered_qty: dbDecimal(orderedQty), projected_qty: dbDecimal(projected),
-    valuation_rate: dbDecimal(last?.rate ?? 0), stock_value: dbDecimal(last?.value ?? 0), modified: who.stamp, modified_by: who.email,
+    valuation_rate: keep ? (old.valuation_rate ?? dbDecimal(0)) : dbDecimal(last?.rate ?? 0),
+    stock_value: keep ? (old.stock_value ?? dbDecimal(0)) : dbDecimal(last?.value ?? 0),
+    modified: who.stamp, modified_by: who.email,
   };
   if (!legacy.stock_uom) legacy.stock_uom = (await tx.purchaseItem.findUnique({ where: { code: itemCode }, select: { stockUom: true } }))?.stockUom ?? null;
   const data = binColumns(legacy, await refs(tx, itemCode, warehouse));

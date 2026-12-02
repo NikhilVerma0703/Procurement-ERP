@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // numeric(21,9), and the migration identities (code / number / erpnext_name)
 // plus the `legacy` copy on everything the importer brings across.
 
-const schema = readFileSync(fileURLToPath(new URL("../../prisma/schema.prisma", import.meta.url)), "utf8");
+const schema = readFileSync(fileURLToPath(new URL("../../prisma/schema.prisma", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
 
 type Block = { kind: "model" | "enum"; name: string; body: string };
 const blocks: Block[] = [...schema.matchAll(/^(model|enum)\s+(\w+)\s*\{([\s\S]*?)^\}/gm)].map((m) => ({
@@ -76,7 +76,12 @@ describe("purchase schema conventions", () => {
     // Likes were a column on the old site (_liked_by), not a doctype: no ERPNext name to keep.
     // Assignments, tags and saved filters (26-11-2026) start empty here: the old site had none to bring over
     // (0 to-dos and 0 tags on its records, read 26-11-2026), so they keep no ERPNext name either.
-    const own = new Set(["PurchaseImportRun", "PurchaseOrderLink", "PurchaseFile", "PurchaseLogin", "PurchaseLike", "PurchaseAssignment", "PurchaseTag", "PurchaseSavedFilter", "PurchaseDocumentRename"]);
+    // A GSTIN's kept status and lookup (0177) is keyed by the GSTIN itself, as the old GSTIN doctype was; the
+    // notifications' settings and send log (scripts/0184, 30-11-2026) are this ERP's own, not old records.
+    const own = new Set([
+      "PurchaseImportRun", "PurchaseOrderLink", "PurchaseFile", "PurchaseLogin", "PurchaseLike", "PurchaseAssignment", "PurchaseTag", "PurchaseSavedFilter", "PurchaseDocumentRename",
+      "PurchaseGstin", "PurchaseSetting", "PurchaseNotificationLog",
+    ]);
     for (const m of models.filter((x) => !own.has(x.name))) {
       expect(identity.test(fieldLines(m).join("\n")), `${m.name} has no ERPNext identity`).toBe(true);
     }

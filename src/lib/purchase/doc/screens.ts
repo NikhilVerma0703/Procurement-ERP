@@ -16,8 +16,10 @@ import type { DoctypeLayout } from "./layout";
 import type { ListViewSettings } from "./list-view";
 import { LAYOUTS } from "./layouts";
 import { PURCHASE_PATHS, type MasterKey } from "../routes";
+import { STOCK_MASTER_SCREENS, type StockMasterKey } from "./screens-stock";
+import { TOOL_SCREENS } from "./tool-screens";
 
-export type DocCard = "Items and Pricing" | "Stock Transactions" | "Buying";
+export type DocCard = "Items and Pricing" | "Stock Transactions" | "Tools" | "Buying" | "Settings" | "Serial No and Batch";
 
 /** A table of its own (purchase_*), each record's old row in `legacy`, its child rows in child tables. */
 export interface TableStore {
@@ -44,7 +46,9 @@ export interface OverlayStore {
 export type DocScreenKey =
   | "itemGroups" | "productBundles" | "priceLists" | "itemPrices" | "shippingRules" | "pricingRules" | "itemAlternatives"
   | "itemManufacturers" | "customsTariffNumbers" | "materialRequests" | "stockEntries" | "deliveryNotes" | "pickLists" | "deliveryTrips"
-  | "gateEntries" | "receipts" | MasterKey;
+  | "gateEntries" | "receipts" | "supplierGroups" | MasterKey | StockMasterKey
+  // The Tools card and Defects (final audit, 30-11-2026; stock/tool-screens.ts).
+  | "stockReconciliations" | "landedCostVouchers" | "packingSlips" | "qualityInspections" | "qualityInspectionTemplates" | "defects";
 
 export interface DocScreen {
   /** Its name in routes.ts, and its likes' kind (like-rules.ts). */
@@ -72,6 +76,8 @@ export interface DocScreen {
   listSettings?: ListViewSettings;
   /** false: the list's Actions offer no Delete (its records are not deleted from the list here). */
   deletable?: boolean;
+  /** A single DocType (Stock Settings): one record, named by the DocType; its list opens it. */
+  single?: boolean;
 }
 
 const table = (name: string, children: TableStore["children"] = {}): TableStore => ({ kind: "table", table: name, children });
@@ -113,6 +119,17 @@ export const DOC_SCREENS: readonly DocScreen[] = [
   },
   { key: "pickLists", doctype: "Pick List", path: PURCHASE_PATHS.pickLists, card: "Stock Transactions", store: generic, sort: { field: "modified", order: "desc" }, editable: false },
   { key: "deliveryTrips", doctype: "Delivery Trip", path: PURCHASE_PATHS.deliveryTrips, card: "Stock Transactions", store: generic, sort: { field: "modified", order: "desc" }, editable: false },
+  // Stock › Settings and Serial No and Batch (doc/screens-stock.ts; docs/16, 30-11-2026).
+  ...STOCK_MASTER_SCREENS,
+  // The Stock workspace's Tools card, and Defects (final audit, 30-11-2026, docs/purchase/16).
+  ...TOOL_SCREENS,
+  // Buying › Supplier › Supplier Group (the final Buying audit, 30-11-2026, docs/purchase/16 §6): the 15 groups a
+  // supplier names, in their own list and form, as on the old site. A Buying master: the buyers' page gate and the
+  // masters' right to write, as Supplier has. Its rows' old fields are in legacy (scripts/0178).
+  {
+    key: "supplierGroups", doctype: "Supplier Group", path: PURCHASE_PATHS.supplierGroups, card: "Buying", store: table("purchase_supplier_groups"),
+    sort: { field: "modified", order: "asc" }, editable: true, gate: "view", write: "masters",
+  },
 ];
 
 /**
@@ -130,7 +147,8 @@ export const DOC_SCREENS: readonly DocScreen[] = [
 export const RECEIPT_SCREEN: DocScreen = {
   key: "receipts", doctype: "Purchase Receipt", path: PURCHASE_PATHS.receipts, card: "Stock Transactions",
   store: table("purchase_receipts", { items: { table: "purchase_receipt_items", fk: "receipt_id" }, taxes: { table: "purchase_receipt_taxes", fk: "receipt_id" } }),
-  sort: { field: "posting_date", order: "desc" }, editable: false, ownForm: true, deletable: false,
+  // Actions › Delete through the receipt's own Delete (drafts and cancelled ones; final audit, 30-11-2026).
+  sort: { field: "posting_date", order: "desc" }, editable: false, ownForm: true,
   listSettings: { fields: ["title", "status_field", "posting_date", "grand_total", "gate_entry"], totalFields: 10 },
 };
 
@@ -171,7 +189,8 @@ export const MASTER_SCREENS: readonly DocScreen[] = [
       'supplier_type', s.supplier_type, 'gst_category', s.gst_category, 'gstin', s.gstin, 'country', s.country, 'disabled', ${check("s.disabled")},
       'on_hold', ${check("s.on_hold")}, 'mobile_no', s.mobile_no, 'email_id', s.email_id) AS legacy
     FROM purchase_suppliers s LEFT JOIN purchase_supplier_groups g ON g.id = s.supplier_group_id`,
-    { field: "modified", order: "asc" }, { quickEntry: "suppliers" }),
+    // "+ Add Supplier" opens the Supplier Creation page (/purchase/suppliers/new; owner, 30-11-2026), not the quick entry dialog.
+    { field: "modified", order: "asc" }),
   master("addresses", "Address", `
     SELECT a.id, COALESCE(a.legacy, '{}'::jsonb) || jsonb_build_object(${std("a")}, 'address_title', a.address_title, 'address_type', a.address_type,
       'address_line1', a.address_line1, 'city', a.city, 'state', a.state, 'country', a.country, 'pincode', a.pincode, 'gstin', a.gstin,
@@ -213,8 +232,26 @@ export function screenBySegment(segment: string): DocScreen | undefined {
   return DOC_SCREENS.find((s) => s.path === `/purchase/${segment}`);
 }
 
+/**
+ * The screen a print view (app/purchase/[doctype]/[id]/print, api/purchase/doc-print) is for: a screen drawn from
+ * its definition, or a Buying master with its own form (the final Buying audit, 30-11-2026: their Standard print).
+ */
+export function printScreenBySegment(segment: string): DocScreen | undefined {
+  return screenBySegment(segment) ?? MASTER_SCREENS.find((s) => s.path === `/purchase/${segment}`);
+}
+
 export function screenOf(doctype: string): DocScreen | undefined {
   return DOC_SCREENS.find((s) => s.doctype === doctype);
+}
+
+/**
+ * The FROM item of a table or overlay screen's records, as "t" (a generic screen's are purchase_documents
+ * of its DocType, which the caller narrows).
+ */
+export function storeFrom(s: DocScreen): string {
+  if (s.store.kind === "table") return `"${s.store.table}" t`;
+  if (s.store.kind === "overlay") return `(${s.store.sql}) t`;
+  return "purchase_documents t";
 }
 
 /** The screen's captured form definition. */

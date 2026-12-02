@@ -22,6 +22,7 @@ import { nextInSeries } from "../series-counter";
 import { importId } from "../migrate/convert";
 import { gateEntryColumns, gateEntryItemColumns } from "../migrate/stock-build";
 import { fieldErrorsOf, type ActionResult } from "../orders/form-schema";
+import { logPurchaseDelete } from "../server/audit";
 import type { PurchaseUser } from "../server/current-user";
 import { db } from "../server/db";
 import { gateEntryOrderOk, poForGateEntry } from "./gate-entries";
@@ -123,6 +124,9 @@ export async function saveGateEntry(user: PurchaseUser, req: SaveRequest): Promi
   const typed = parsed.data;
   try {
     const out = await db.$transaction(async (tx) => {
+      // ERP merge review, 25 Nov 2026 (C1): locked before it is read, as submit and cancel do, so a
+      // Save overlapping a Submit sees the entry submitted and refuses instead of turning it back to a draft.
+      if (req.id) await lockGateEntry(tx, req.id);
       const stored = req.id ? await storedGateEntryDoc(req.id, tx) : null;
       if (req.id && !stored) throw new UserError("This Gate Entry no longer exists.");
       if (stored && stored.entry.docStatus !== "DRAFT") throw new UserError(`Cannot edit a ${stored.entry.docStatus === "SUBMITTED" ? "submitted" : "cancelled"} Gate Entry; only a draft can be changed.`);
@@ -279,16 +283,32 @@ interface StateRequest {
   modified: string | null;
 }
 
+/**
+ * ERP merge review, 25 Nov 2026 (C1): the entry's row, locked until the transaction ends, before the
+ * read its status and "modified" checks run on — two Submits (or a Submit and a Cancel) of one entry
+ * run one after the other, and a receipt submitted against it at the same moment
+ * (stock/receipt-submit.ts linkGateEntry locks the row too) is either seen by the Cancel or sees it
+ * cancelled.
+ */
+async function lockGateEntry(tx: Tx, id: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM purchase_gate_entries WHERE id = ${id} FOR UPDATE`;
+}
+
 /** Submit a saved draft (Frappe validates it again first). */
 export async function submitGateEntry(user: PurchaseUser, req: StateRequest): Promise<ActionResult<{ id: string; number: string; modified: string }>> {
   try {
     const out = await db.$transaction(async (tx) => {
+      await lockGateEntry(tx, req.id); // ERP merge review, 25 Nov 2026 (C1)
       const s = await storedGateEntryDoc(req.id, tx);
       if (!s) throw new UserError("This Gate Entry no longer exists.");
       if (s.entry.docStatus !== "DRAFT") throw new UserError(`Gate Entry ${s.entry.number} is already ${s.entry.docStatus === "SUBMITTED" ? "submitted" : "cancelled"}.`);
       if (req.modified && String(s.doc.modified ?? "") !== req.modified) throw new UserError("Document has been modified after you have opened it. Please refresh to get the latest document.");
       const missing = missingFields(LAYOUTS[GATE_ENTRY], GATE_ENTRY_CHILDREN, s.doc);
       if (missing.summary) throw new UserError(missing.summary, missing.errors);
+      // ERP merge review, 25 Nov 2026 (D): the PO's row is held (KEY SHARE, the lock a link takes) so a
+      // PO cancelled at the same moment (orders/transitions.ts, which locks it FOR UPDATE and then
+      // refuses while a submitted Gate Entry names it) is either seen cancelled here or sees this one.
+      await tx.$queryRaw`SELECT id FROM purchase_orders WHERE number = ${str(s.doc.po_no)} FOR KEY SHARE`;
       const po = await tx.purchaseOrder.findUnique({ where: { number: str(s.doc.po_no) }, select: { docStatus: true } });
       if (!po) throw new UserError(`Could not find Po No: ${str(s.doc.po_no)}`);
       if (po.docStatus === "CANCELLED") throw new UserError(`Cannot link cancelled document: Purchase Order ${str(s.doc.po_no)}`);
@@ -301,7 +321,7 @@ export async function submitGateEntry(user: PurchaseUser, req: StateRequest): Pr
         await tx.purchaseGateEntryItem.update({ where: { id: it.id }, data: { legacy: restamp(it.legacy, "1", stamp, user.email) } });
       }
       return { id: s.entry.id, number: s.entry.number, modified: stamp };
-    });
+    }, { timeout: 30_000 }); // ERP merge review, 25 Nov 2026 (C1): it may wait for a lock now.
     return { ok: true, value: out };
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message, fieldErrors: e.fieldErrors };
@@ -321,6 +341,7 @@ async function linkedReceipt(tx: Tx, gateEntryId: string, number: string, submit
 export async function cancelGateEntry(user: PurchaseUser, req: StateRequest): Promise<ActionResult<{ id: string; number: string; modified: string }>> {
   try {
     const out = await db.$transaction(async (tx) => {
+      await lockGateEntry(tx, req.id); // ERP merge review, 25 Nov 2026 (C1)
       const s = await storedGateEntryDoc(req.id, tx);
       if (!s) throw new UserError("This Gate Entry no longer exists.");
       if (s.entry.docStatus !== "SUBMITTED") throw new UserError(`Only a submitted Gate Entry can be cancelled (${s.entry.number}).`);
@@ -335,7 +356,7 @@ export async function cancelGateEntry(user: PurchaseUser, req: StateRequest): Pr
         await tx.purchaseGateEntryItem.update({ where: { id: it.id }, data: { legacy: restamp(it.legacy, "2", stamp, user.email) } });
       }
       return { id: s.entry.id, number: s.entry.number, modified: stamp };
-    });
+    }, { timeout: 30_000 }); // ERP merge review, 25 Nov 2026 (C1): it may wait for a lock now.
     return { ok: true, value: out };
   } catch (e) {
     if (e instanceof UserError) return { ok: false, error: e.message, fieldErrors: e.fieldErrors };
@@ -358,6 +379,9 @@ export async function deleteGateEntry(user: PurchaseUser, req: { id: string }): 
         data: { source: "app", doctype: GATE_ENTRY, docName: s.entry.number, kind: "DELETED", at: new Date(), byEmail: user.email, subject: `Gate Entry ${s.entry.number} deleted`, data: { data: s.doc } as unknown as Prisma.InputJsonValue },
       });
       await tx.purchaseGateEntry.delete({ where: { id: s.entry.id } });
+      // ERP merge review, 25 Nov 2026: a permanent delete writes the ERP's action_log row in its own
+      // transaction, as every other delete of the module does (server/audit.ts).
+      await logPurchaseDelete(tx, GATE_ENTRY, s.entry.number, s.entry.id);
       return { number: s.entry.number };
     });
     return { ok: true, value: out };

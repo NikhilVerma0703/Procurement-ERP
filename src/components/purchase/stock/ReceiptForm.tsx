@@ -26,6 +26,9 @@ import {
   supplierAddressFetch, supplierFetch, taxCategoryFetch, taxRowsFetch, termsFetch, uomFactorFetch,
 } from "@/app/purchase/orders/fetches";
 import { saveReceiptAction, submitReceiptAction } from "@/app/purchase/receipts/actions";
+import { useQualityInspections } from "./QualityInspectionsDialog";
+import { saveAmendedReceiptAction } from "@/app/purchase/stock-tool-actions";
+import { ReceiptDraftTools } from "./ReceiptDraftTools";
 import { ConfirmDialog } from "@/components/purchase/form/Grid";
 import { DocumentForm, type FormBinding, type LookupSpec } from "@/components/purchase/doc/DocumentForm";
 import { pricedRate } from "@/components/purchase/form/rows";
@@ -83,6 +86,8 @@ function lookupOf(doc: Doc, table: string | null, f: LayoutField, row?: DocRow):
     case "items.expense_account":
     case "items.provisional_expense_account": return { type: "expenseAccount", params: { company } };
     case "items.batch_no": return { type: "batch", params: { item: str(row?.item_code) } };
+    // transaction.js set_query: a submitted Incoming inspection of this receipt and item (final audit, 30-11-2026).
+    case "items.quality_inspection": return { type: "receiptRowInspection", params: { parent: str(doc.name), item: str(row?.item_code) } };
     case "services_items.service_item": return { type: "serviceItem" };
     case "services_items.account_head":
     case "taxes.account_head": return { type: "taxAccount", params: { company } };
@@ -108,7 +113,7 @@ function lookupOf(doc: Doc, table: string | null, f: LayoutField, row?: DocRow):
   }
 }
 
-export function ReceiptForm({ id, initial, modified, layout, childLayouts, masters, companyCurrency }: {
+export function ReceiptForm({ id, initial, modified, layout, childLayouts, masters, companyCurrency, amendFrom = null }: {
   /** The saved receipt's id; null for a new one. */
   id: string | null;
   initial: Doc;
@@ -117,6 +122,8 @@ export function ReceiptForm({ id, initial, modified, layout, childLayouts, maste
   childLayouts: ChildLayouts;
   masters: ReceiptMasters;
   companyCurrency: string;
+  /** A new receipt amending this cancelled one (its Amend): the first Save names it "<name>-1". */
+  amendFrom?: string | null;
 }) {
   const router = useRouter();
   const recompute = useCallback((d: Doc) => computeReceipt(d, masters).doc, [masters]);
@@ -125,6 +132,8 @@ export function ReceiptForm({ id, initial, modified, layout, childLayouts, maste
   const [dirty, setDirty] = useState(!id);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, startSaving] = useTransition();
+  // Create › Quality Inspection(s) on a saved draft (transaction.js setup_quality_inspection).
+  const inspections = useQualityInspections(id, initial);
   const [confirming, setConfirming] = useState(false);
   const modifiedRef = useRef(modified);
 
@@ -396,7 +405,9 @@ export function ReceiptForm({ id, initial, modified, layout, childLayouts, maste
 
   const save = () =>
     startSaving(async () => {
-      const r = await saveReceiptAction({ id, doc: docRef.current, modified: modifiedRef.current });
+      const r = !id && amendFrom
+        ? await saveAmendedReceiptAction({ amendFrom, doc: docRef.current })
+        : await saveReceiptAction({ id, doc: docRef.current, modified: modifiedRef.current });
       if (!r.ok) {
         setErrors(r.fieldErrors ?? {});
         toast.error(r.error);
@@ -449,15 +460,23 @@ export function ReceiptForm({ id, initial, modified, layout, childLayouts, maste
         <span className={dirty ? "rounded-full bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-700" : "rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700"}>
           {dirty ? "Not Saved" : "Draft"}
         </span>
+        <span className="flex items-center gap-1.5">
+        <ReceiptDraftTools id={id} doc={doc} onApply={(next) => update(() => next)} />
         {id && !dirty ? (
-          <button type="button" className="po-btn-primary px-4 py-1.5 text-[13px]" disabled={saving} onClick={() => setConfirming(true)}>
-            {saving ? "Submitting…" : "Submit"}
-          </button>
+          <span className="flex items-center gap-1.5">
+            <button type="button" className="po-btn-secondary px-3 py-1.5 text-[13px]" disabled={saving} onClick={inspections.start} title="Create › Quality Inspection(s)">
+              Create › Quality Inspection(s)
+            </button>
+            <button type="button" className="po-btn-primary px-4 py-1.5 text-[13px]" disabled={saving} onClick={() => setConfirming(true)}>
+              {saving ? "Submitting…" : "Submit"}
+            </button>
+          </span>
         ) : (
           <button type="button" className="po-btn-primary px-4 py-1.5 text-[13px]" disabled={saving} onClick={save} title="Save (Ctrl+S)">
             {saving ? "Saving…" : "Save"}
           </button>
         )}
+        </span>
       </div>
       <DocumentForm
         layout={layout}
@@ -466,6 +485,7 @@ export function ReceiptForm({ id, initial, modified, layout, childLayouts, maste
         binding={binding}
         options={{ currency: str(doc.currency) || companyCurrency, label: labels.label, hidden: labels.hidden }}
       />
+      {inspections.dialog}
       {confirming && (
         <ConfirmDialog
           message={`Permanently Submit ${str(doc.name)}?`}

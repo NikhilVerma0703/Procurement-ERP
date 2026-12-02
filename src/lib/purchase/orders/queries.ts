@@ -206,7 +206,6 @@ export async function ordersForExport(q: ListQuery, ids?: readonly string[]) {
           amount: true,
           scheduleDate: true,
           receivedQty: true,
-          warehouse: { select: { code: true } },
         },
       },
     },

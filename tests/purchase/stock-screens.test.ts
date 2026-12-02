@@ -24,8 +24,14 @@ describe("the sidebar", () => {
   it("lists every section of Stock › Masters & Reports, in the old workspace's order", () => {
     const stock = PURCHASE_MODULES.find((m) => m.key === "stock")!;
     expect(stock.groups.map((g) => [g.label, g.rows.map((r) => r.label)])).toEqual([
+      ["Workspace", ["Stock"]],
       ["Items and Pricing", ["Item", "Item Group", "Product Bundle", "Price List", "Item Price", "Shipping Rule", "Pricing Rule", "Item Alternative", "Item Manufacturer", "Customs Tariff Number"]],
       ["Stock Transactions", ["Material Request", "Stock Entry", "Delivery Note", "Gate Entry", "Purchase Receipt", "Pick List", "Delivery Trip"]],
+      ["Settings", ["Stock Settings", "Warehouse", "Unit of Measure (UOM)", "Item Variant Settings", "Brand", "Item Attribute", "UOM Conversion Factor"]],
+      ["Serial No and Batch", ["Serial No", "Batch", "Serial No Service Contract Expiry", "Serial No Status", "Serial No Warranty Expiry"]],
+      ["Tools", ["Stock Reconciliation", "Landed Cost Voucher", "Packing Slip", "Quality Inspection", "Quality Inspection Template", "Quick Stock Balance"]],
+      ["Key Reports", ["Item-wise Price List Rate", "Stock Analytics", "Stock Qty vs Serial No Count", "Purchase Receipt Trends", "Purchase Order Analysis", "Item Shortage Report", "Batch-Wise Balance History"]],
+      ["Other Reports", ["Requested Items To Be Transferred", "Batch Item Expiry Status", "Item Prices", "Itemwise Recommended Reorder Level", "Item Variant Details"]],
       ["Stock Reports", ["Stock Ledger", "Stock Balance", "Stock Projected Qty", "Stock Summary", "Stock Ageing", "Item Price Stock", "Warehouse Wise Stock Balance"]],
     ]);
     const known = new Set<string>(Object.values(PURCHASE_PATHS));
@@ -326,7 +332,8 @@ describe("the Purchase Receipt list", () => {
     expect(cols.map((c) => [c.label, c.from])).toEqual([["Title", 0], ["Status", 0], ["Date", 0], ["Grand Total", 0], ["Gate Entry", 0], ["ID", 0]]);
     expect(standardFilters(L("Purchase Receipt")).map((f) => f.fieldname)).toEqual(["name", "title", "company", "status"]);
     expect(RECEIPT_SCREEN.sort).toEqual({ field: "posting_date", order: "desc" });
-    expect(RECEIPT_SCREEN.deletable).toBe(false);
+    // Actions › Delete goes through the receipt's own Delete (drafts and cancelled ones; final audit, 30-11-2026).
+    expect(RECEIPT_SCREEN.deletable).not.toBe(false);
   });
 
   it("shows purchase_receipt_list.js's status", () => {

@@ -16,11 +16,20 @@ import { usePopover } from "../ui/usePopover";
 
 type Choices = { attribute: string; values: { value: string; abbr: string }[] }[];
 
-export function ItemVariantActions({ templateId, templateCode, choices, canCreate }: { templateId: string; templateCode: string; choices: Choices; canCreate: boolean }) {
+export function ItemVariantActions({ templateId, templateCode, choices, canCreate, views = [], actions = [] }: {
+  templateId: string; templateCode: string; choices: Choices; canCreate: boolean;
+  /** item.js's other View buttons (Stock Balance, Stock Ledger, Stock Projected Qty, Item Variant Settings, Variant Details Report). */
+  views?: { label: string; href: string }[];
+  /** item.js's Actions (Add / Edit Prices). */
+  actions?: { label: string; href: string }[];
+}) {
   const [dialog, setDialog] = useState<"single" | "multiple" | null>(null);
+  const stock = views.filter((v) => !["Item Variant Settings", "Variant Details Report"].includes(v.label));
+  const tail = views.filter((v) => ["Item Variant Settings", "Variant Details Report"].includes(v.label));
   return (
     <>
-      <Menu label="View" items={[{ label: "Show Variants", href: `${PURCHASE_PATHS.items}?variant_of=${encodeURIComponent(templateCode)}` }]} />
+      {actions.length > 0 && <Menu label="Actions" items={actions} />}
+      <Menu label="View" items={[...stock, { label: "Show Variants", href: `${PURCHASE_PATHS.items}?variant_of=${encodeURIComponent(templateCode)}` }, ...tail]} />
       {canCreate && (
         <Menu
           label="Create"
@@ -32,6 +41,16 @@ export function ItemVariantActions({ templateId, templateCode, choices, canCreat
       )}
       {dialog === "single" && <SingleVariant templateId={templateId} choices={choices} onClose={() => setDialog(null)} />}
       {dialog === "multiple" && <MultipleVariants templateId={templateId} choices={choices} onClose={() => setDialog(null)} />}
+    </>
+  );
+}
+
+/** The View / Actions menus of an item that is not a template (item.js). */
+export function ItemMenus({ views, actions }: { views: { label: string; href: string }[]; actions: { label: string; href: string }[] }) {
+  return (
+    <>
+      {actions.length > 0 && <Menu label="Actions" items={actions} />}
+      {views.length > 0 && <Menu label="View" items={views} />}
     </>
   );
 }

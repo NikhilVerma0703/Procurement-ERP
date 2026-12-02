@@ -160,7 +160,7 @@ export async function saveFilterAction(doctype: string, name: string, query: str
 }
 export async function deleteSavedFilterAction(doctype: string, id: string) {
   return run(doctype, async (user) => {
-    await deleteSavedFilter(user, String(id));
+    await deleteSavedFilter(user, doctype, String(id), purchaseCan(user, "manage"));
     return null;
   });
 }

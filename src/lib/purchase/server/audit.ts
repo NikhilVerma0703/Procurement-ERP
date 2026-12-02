@@ -37,3 +37,17 @@ export async function recordOrderEvent(tx: Prisma.TransactionClient, e: OrderEve
     },
   });
 }
+
+/** The Main ERP's action_log kinds for a permanent delete (its lib/actionLogKinds.ts). */
+export const PURCHASE_ORDER_DELETED_KIND = "purchaseOrderDeleted" as const;
+export const PURCHASE_MASTER_DELETED_KIND = "purchaseMasterDeleted" as const;
+
+/**
+ * The ERP's record of a permanent delete (a draft PO, a master, a Stock record), in the delete's own transaction.
+ * STANDALONE: there is no action_log, so nothing is written here (a PO's delete still has its DELETED event).
+ * AT THE MERGE (as the Main ERP has it since 30-11-2026): one action_log row through logActionTx, kind
+ * PURCHASE_ORDER_DELETED_KIND for "Purchase Order", else PURCHASE_MASTER_DELETED_KIND.
+ */
+export async function logPurchaseDelete(_tx: Prisma.TransactionClient, _doctype: string, _code: string, _id: string): Promise<void> {
+  // standalone: nothing to log
+}

@@ -73,6 +73,10 @@ export async function saveFilter(user: PurchaseUser, doctype: string, name: stri
 }
 
 /** A saved filter's × (Frappe let anyone delete one they could see). */
-export async function deleteSavedFilter(user: PurchaseUser, id: string): Promise<void> {
-  await db.purchaseSavedFilter.deleteMany({ where: { id, OR: [{ forUser: user.email }, { forUser: null }] } });
+/**
+ * Removes a saved filter of this list: one's own, or a global one when the user may manage the module (the
+ * same rule as making one global, collab-actions.ts saveFilterAction). Another list's filter is never touched.
+ */
+export async function deleteSavedFilter(user: PurchaseUser, doctype: string, id: string, mayManage: boolean): Promise<void> {
+  await db.purchaseSavedFilter.deleteMany({ where: { id, doctype, OR: mayManage ? [{ forUser: user.email }, { forUser: null }] : [{ forUser: user.email }] } });
 }

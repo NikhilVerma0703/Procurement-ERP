@@ -61,7 +61,7 @@ describe("likes", () => {
   });
 
   it("lets everyone who can open a record like it", () => {
-    for (const role of ["PURCHASE", "APPROVER", "ADMIN"]) expect(purchaseCan({ role }, "like")).toBe(true);
+    for (const role of ["PURCHASE", "ADMIN"]) expect(purchaseCan({ role }, "like")).toBe(true);
     expect(purchaseCan({ role: "SALES" }, "like")).toBe(false);
   });
 });

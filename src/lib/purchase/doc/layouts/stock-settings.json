@@ -1,0 +1,305 @@
+{
+ "doctype": "Stock Settings",
+ "module": "Stock",
+ "istable": false,
+ "issingle": true,
+ "isSubmittable": false,
+ "autoname": null,
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "modified",
+ "sortOrder": "ASC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "defaults_tab",
+   "label": "Defaults",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "item_defaults_section",
+   "label": "Item Defaults",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "item_naming_by",
+   "label": "Item Naming By",
+   "fieldtype": "Select",
+   "options": "Item Code\nNaming Series",
+   "inListView": true,
+   "default": "Item Code"
+  },
+  {
+   "fieldname": "valuation_method",
+   "label": "Default Valuation Method",
+   "fieldtype": "Select",
+   "options": "FIFO\nMoving Average\nLIFO"
+  },
+  {
+   "fieldname": "item_group",
+   "label": "Default Item Group",
+   "fieldtype": "Link",
+   "options": "Item Group",
+   "inListView": true
+  },
+  {
+   "fieldname": "column_break_4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "default_warehouse",
+   "label": "Default Warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "sample_retention_warehouse",
+   "label": "Sample Retention Warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "stock_uom",
+   "label": "Default Stock UOM",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "inListView": true
+  },
+  {
+   "fieldname": "price_list_defaults_section",
+   "label": "Price List Defaults",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "auto_insert_price_list_rate_if_missing",
+   "label": "Auto Insert Item Price If Missing",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "update_price_list_based_on",
+   "label": "Update Price List Based On",
+   "fieldtype": "Select",
+   "options": "Rate\nPrice List Rate",
+   "dependsOn": "eval: doc.auto_insert_price_list_rate_if_missing",
+   "mandatoryDependsOn": "eval: doc.auto_insert_price_list_rate_if_missing",
+   "default": "Rate"
+  },
+  {
+   "fieldname": "column_break_12",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "update_existing_price_list_rate",
+   "label": "Update Existing Price List Rate",
+   "fieldtype": "Check",
+   "dependsOn": "auto_insert_price_list_rate_if_missing"
+  },
+  {
+   "fieldname": "stock_validations_tab",
+   "label": "Stock Validations",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "section_break_9",
+   "label": "Stock Transactions Settings",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "over_delivery_receipt_allowance",
+   "label": "Over Delivery/Receipt Allowance (%)",
+   "fieldtype": "Float",
+   "description": "The percentage you are allowed to receive or deliver more against the quantity ordered. For example, if you have ordered 100 units, and your Allowance is 10%, then you are allowed to receive 110 units."
+  },
+  {
+   "fieldname": "mr_qty_allowance",
+   "label": "Over Transfer Allowance",
+   "fieldtype": "Float",
+   "description": "The percentage you are allowed to transfer more against the quantity ordered. For example, if you have ordered 100 units, and your Allowance is 10%, then you are allowed transfer 110 units."
+  },
+  {
+   "fieldname": "column_break_121",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "role_allowed_to_over_deliver_receive",
+   "label": "Role Allowed to Over Deliver/Receive",
+   "fieldtype": "Link",
+   "options": "Role",
+   "description": "Users with this role are allowed to over deliver/receive against orders above the allowance percentage"
+  },
+  {
+   "fieldname": "allow_negative_stock",
+   "label": "Allow Negative Stock",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "show_barcode_field",
+   "label": "Show Barcode Field in Stock Transactions",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "clean_description_html",
+   "label": "Convert Item Description to Clean HTML in Transactions",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "quality_inspection_settings_section",
+   "label": "Quality Inspection Settings",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "action_if_quality_inspection_is_not_submitted",
+   "label": "Action If Quality Inspection Is Not Submitted",
+   "fieldtype": "Select",
+   "options": "Stop\nWarn",
+   "default": "Stop"
+  },
+  {
+   "fieldname": "column_break_23",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "action_if_quality_inspection_is_rejected",
+   "label": "Action If Quality Inspection Is Rejected",
+   "fieldtype": "Select",
+   "options": "Stop\nWarn",
+   "default": "Stop"
+  },
+  {
+   "fieldname": "serial_and_batch_item_settings_tab",
+   "label": "Serial & Batch Item",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "section_break_7",
+   "label": "Serial & Batch Item Settings",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "automatically_set_serial_nos_based_on_fifo",
+   "label": "Automatically Set Serial Nos Based on FIFO",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "set_qty_in_transactions_based_on_serial_no_input",
+   "label": "Set Qty in Transactions Based on Serial No Input",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "allow_existing_serial_no",
+   "label": "Allow existing Serial No to be Manufactured/Received again",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "column_break_10",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "disable_serial_no_and_batch_selector",
+   "label": "Disable Serial No And Batch Selector",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "use_naming_series",
+   "label": "Have Default Naming Series for Batch ID?",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "naming_series_prefix",
+   "label": "Naming Series Prefix",
+   "fieldtype": "Data",
+   "dependsOn": "eval:doc.use_naming_series==1",
+   "default": "BATCH-"
+  },
+  {
+   "fieldname": "stock_planning_tab",
+   "label": "Stock Planning",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "auto_material_request",
+   "label": "Auto Material Request",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "auto_indent",
+   "label": "Raise Material Request When Stock Reaches Re-order Level",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "column_break_27",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reorder_email_notify",
+   "label": "Notify by Email on Creation of Automatic Material Request",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "inter_warehouse_transfer_settings_section",
+   "label": "Inter Warehouse Transfer Settings",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "allow_from_dn",
+   "label": "Allow Material Transfer from Delivery Note to Sales Invoice",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "column_break_31",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "allow_from_pr",
+   "label": "Allow Material Transfer from Purchase Receipt to Purchase Invoice",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "stock_closing_tab",
+   "label": "Stock Closing",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "control_historical_stock_transactions_section",
+   "label": "Control Historical Stock Transactions",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "stock_frozen_upto",
+   "label": "Stock Frozen Upto",
+   "fieldtype": "Date",
+   "description": "No stock transactions can be created or modified before this date."
+  },
+  {
+   "fieldname": "stock_frozen_upto_days",
+   "label": "Freeze Stocks Older Than (Days)",
+   "fieldtype": "Int",
+   "description": "Stock transactions that are older than the mentioned days cannot be modified."
+  },
+  {
+   "fieldname": "column_break_26",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "role_allowed_to_create_edit_back_dated_transactions",
+   "label": "Role Allowed to Create/Edit Back-dated Transactions",
+   "fieldtype": "Link",
+   "options": "Role",
+   "description": "If mentioned, the system will allow only the users with this Role to create or modify any stock transaction earlier than the latest stock transaction for a specific item and warehouse. If set as blank, it allows all users to create/edit back-dated transactions."
+  },
+  {
+   "fieldname": "stock_auth_role",
+   "label": "Role Allowed to Edit Frozen Stock",
+   "fieldtype": "Link",
+   "options": "Role",
+   "dependsOn": "eval:(doc.stock_frozen_upto || doc.stock_frozen_upto_days)",
+   "description": "The users with this Role are allowed to create/modify a stock transaction, even though the transaction is frozen."
+  }
+ ]
+}

@@ -6,14 +6,19 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { isCountry } from "../../countries";
-import { addressGst } from "../../gstin";
+import { gstApiConfigured } from "../../gst-api/client";
+import { GST_KEYS, statusValues } from "../../gst-api/notes";
+import { lookedUpGstCategory, readGstinStatus } from "../../gst-api/store";
+import { addressGst, checkGstin } from "../../gstin";
 import type { ActionResult } from "../../orders/form-schema";
 import type { PurchaseUser } from "../../server/current-user";
+import { logPurchaseDelete } from "../../server/audit";
 import { db } from "../../server/db";
 import { assertFresh, MasterError, masterResult, refuseIf, stampsOf, syncRows, type Stamp } from "../kit";
 import { assertAddressUnused, dedupeLinks, insertAddress, linkKey, resolveLink, takePreferredFlags, type ResolvedLink } from "../parties";
 import type { Row, Values } from "../spec";
 import { cleanValues, flag, mandatoryErrors, rowsOf, rstr, str } from "../values";
+import { PARTY_GSTIN_UPDATED, updatePartyGstin } from "./party-gstin";
 import { addressIndicator, addressSpec } from "./spec";
 
 type Tx = Prisma.TransactionClient;
@@ -62,6 +67,9 @@ export async function loadAddress(id: string): Promise<AddressDoc | null> {
       gst_state_number: a.gstStateNumber,
       is_your_company_address: a.isYourCompanyAddress,
       links: a.links.map((l) => ({ _key: l.id, link_doctype: l.linkDoctype, link_name: l.linkName, link_title: l.linkTitle })),
+      // India Compliance's status line under GSTIN (the kept status; never saved) and whether it can refresh.
+      ...statusValues(await readGstinStatus(a.gstin)),
+      [GST_KEYS.api]: gstApiConfigured(),
     },
     ...(await stampsOf({ ...a, createdBy: a.createdBy, updatedBy: a.updatedBy })),
   };
@@ -97,8 +105,10 @@ export function saveAddress(user: PurchaseUser, req: SaveMasterRequest): Promise
 
     const country = str(v, "country")!;
     if (!isCountry(country)) throw fieldError("country", `Could not find Country: ${country}`);
-    // India Compliance's address.validate.
-    const gst = addressGst({ gstin: str(v, "gstin"), gstCategory: str(v, "gst_category"), country, state: str(v, "state"), pincode: str(v, "pincode") });
+    // India Compliance's address.validate (its GST Category fetched or guessed, as a party's).
+    const typed = checkGstin(str(v, "gstin"));
+    const lookedUp = "gstin" in typed && typed.gstin ? await lookedUpGstCategory(typed.gstin) : null;
+    const gst = addressGst({ gstin: str(v, "gstin"), gstCategory: str(v, "gst_category"), country, state: str(v, "state"), pincode: str(v, "pincode"), lookedUp });
     refuseIf(Object.fromEntries(gst.problems.map((p) => [p.field, p.message])));
     const notices = gst.gstCategory !== str(v, "gst_category") ? [`GST Category updated to ${gst.gstCategory}.`] : [];
 
@@ -134,6 +144,7 @@ export function saveAddress(user: PurchaseUser, req: SaveMasterRequest): Promise
       if (!before) {
         const a = await insertAddress(tx, { ...fields, addressTitle: str(v, "address_title"), links }, user.email);
         await tx.purchaseAddress.update({ where: { id: a.id }, data: { taxCategory, isYourCompanyAddress: flag(v, "is_your_company_address") } });
+        if (await updatePartyGstin(tx, null, fields, links, user.email)) notices.push(PARTY_GSTIN_UPDATED);
         return { id: a.id, notices };
       }
 
@@ -151,6 +162,7 @@ export function saveAddress(user: PurchaseUser, req: SaveMasterRequest): Promise
       });
       await syncLinks(tx, "address", before.id, before.links.map((l) => l.id), links);
       await takePreferredFlags(tx, before.id, fields, links);
+      if (await updatePartyGstin(tx, before.gstin, fields, links, user.email)) notices.push(PARTY_GSTIN_UPDATED);
       return { id: before.id, notices };
     });
   });
@@ -186,6 +198,7 @@ export function deleteAddress(_user: PurchaseUser, id: string): Promise<ActionRe
       if (!a) throw new MasterError("This Address no longer exists. It may have been deleted.");
       await assertAddressUnused(tx, a);
       await tx.purchaseAddress.delete({ where: { id: a.id } });
+      await logPurchaseDelete(tx, "Address", a.code, a.id);
     });
     return undefined;
   });

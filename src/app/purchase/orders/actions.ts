@@ -8,6 +8,7 @@
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import type { PurchaseAction } from "@/lib/purchase/access";
+import { notifyAfter } from "@/lib/purchase/notify/dispatch";
 import { notifyOrder } from "@/lib/purchase/notify/outbox";
 import { bulkCloseOrders, bulkDeleteOrders, bulkWorkflowOrders, type BulkOutcome } from "@/lib/purchase/orders/bulk";
 import type { ActionResult } from "@/lib/purchase/orders/form-schema";
@@ -188,10 +189,16 @@ export async function lastPurchaseRatesAction(
 /** Actions › Purchase Receipt: a draft receipt for each ticked (submitted) PO (stock/bulk-receipts.ts). */
 export async function bulkPurchaseReceiptAction(ids: unknown): Promise<ActionResult<BulkReceiptOutcome>> {
   const list = parseSelectedIds(ids);
-  const r = await gated("stock", async (u) => ({ ok: true as const, value: await bulkReceiptsFromOrders(u, list) }));
+  let actor = "";
+  const r = await gated("stock", async (u) => {
+    actor = u.email;
+    return { ok: true as const, value: await bulkReceiptsFromOrders(u, list) };
+  });
   if (r.ok && r.value.done.length) {
     revalidatePath(PURCHASE_PATHS.receipts);
     refresh();
+    // Each receipt made is a new Purchase Receipt (lib/purchase/notify, docs/purchase/16).
+    for (const d of r.value.done) notifyAfter("Purchase Receipt", d.receiptId, { isNew: true }, actor);
   }
   return r;
 }

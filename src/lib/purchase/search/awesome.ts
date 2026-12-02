@@ -58,7 +58,22 @@ const DOCTYPES: readonly (SearchDoctype & { action: "view" | "stock"; createActi
   { doctype: "Purchase Taxes and Charges Template", list: PURCHASE_PATHS.taxTemplates, create: `${PURCHASE_PATHS.taxTemplates}/new`, find: "name", routeOptions: { title: "title" }, action: "view", createAction: "masters" },
   { doctype: "Payment Term", list: PURCHASE_PATHS.paymentTerms, create: `${PURCHASE_PATHS.paymentTerms}/new`, find: "name", routeOptions: { title: null }, action: "view", createAction: "masters" },
   { doctype: "Gate Entry", list: PURCHASE_PATHS.gateEntries, create: `${PURCHASE_PATHS.gateEntries}/new`, find: "name", routeOptions: { title: null }, action: "stock", createAction: "stock" },
+  // The rest of Stock › Stock Transactions and the Tools card (final audit, 30-11-2026): the old boot listed them
+  // too (Thiru R read every Stock DocType); "New …" only where records are entered here.
+  ...stockScreen("Material Request", PURCHASE_PATHS.materialRequests, "title", true),
+  ...stockScreen("Stock Entry", PURCHASE_PATHS.stockEntries, null, true),
+  ...stockScreen("Delivery Note", PURCHASE_PATHS.deliveryNotes, "title", false),
+  ...stockScreen("Stock Reconciliation", PURCHASE_PATHS.stockReconciliations, null, true),
+  ...stockScreen("Landed Cost Voucher", PURCHASE_PATHS.landedCostVouchers, null, true),
+  ...stockScreen("Packing Slip", PURCHASE_PATHS.packingSlips, null, false),
+  ...stockScreen("Quality Inspection", PURCHASE_PATHS.qualityInspections, null, true),
+  ...stockScreen("Quality Inspection Template", PURCHASE_PATHS.qualityInspectionTemplates, null, true),
+  ...stockScreen("Defects", PURCHASE_PATHS.defects, null, true),
 ];
+
+function stockScreen(doctype: string, list: string, title: string | null, entered: boolean) {
+  return [{ doctype, list, ...(entered ? { create: `${list}/new` } : {}), find: "name" as const, routeOptions: { title }, action: "stock" as const, createAction: "stock" as const }];
+}
 
 const REPORTS: readonly (SearchReport & { action: "stock" })[] = [
   { report: "Stock Ledger", href: PURCHASE_PATHS.stockLedger, action: "stock" },

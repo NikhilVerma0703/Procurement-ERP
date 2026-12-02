@@ -10,7 +10,12 @@ export const SHIPMENT_TYPES = ["Domestic", "Import"] as const;
 export const MODES_OF_TRANSPORT = ["Road", "Air", "Rail", "Ship"] as const;
 export const DEFAULT_MODE_OF_TRANSPORT = "Road";
 
-export const PURPOSES = ["General", "Domestic", "Exports"] as const;
+/**
+ * Owner, 30-11-2026: "Imports" in place of the old site's "Exports" (the old custom field
+ * custom_purpose_of_purchase offered General / Domestic / Exports). The one PO that said "Exports",
+ * PUR-ORD/25-26/00663, is changed to "Imports" by scripts/owner-2026-11-30-po-purpose-imports.sql.
+ */
+export const PURPOSES = ["General", "Domestic", "Imports"] as const;
 
 /** India Compliance's Place of Supply options (the field is an Autocomplete over these). */
 export const PLACES_OF_SUPPLY = [

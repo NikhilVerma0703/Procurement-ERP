@@ -4,8 +4,10 @@
 // Phone and Mobile No from the rows marked primary (refusing two marked), its
 // User Id from the email when none is given, and the links' titles.
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import type { ActionResult } from "../../orders/form-schema";
 import type { PurchaseUser } from "../../server/current-user";
+import { logPurchaseDelete } from "../../server/audit";
 import { db } from "../../server/db";
 import { linksOf, syncLinks, type SaveMasterRequest } from "../address/server";
 import { assertFresh, MasterError, masterResult, refuseIf, stampsOf, syncRows, type Stamp } from "../kit";
@@ -13,6 +15,12 @@ import { assertContactUnused, insertContact, linkKey, primaryOf } from "../parti
 import type { Values } from "../spec";
 import { cleanValues, flag, mandatoryErrors, rflag, rowsOf, rstr, str } from "../values";
 import { contactSpec } from "./spec";
+
+/** A text field of the contact's old row, or null. */
+const legacyText = (legacy: unknown, key: string): string | null => {
+  const v = legacy && typeof legacy === "object" ? (legacy as Record<string, unknown>)[key] : null;
+  return typeof v === "string" && v ? v : null;
+};
 
 /** Frappe's indicator for a doctype with a Status field: the status, Passive in grey. */
 export const contactIndicator = (c: { status: string | null }) =>
@@ -56,6 +64,11 @@ export async function loadContact(id: string): Promise<ContactDoc | null> {
       mobile_no: c.mobileNo,
       company_name: c.companyName,
       is_primary_contact: c.isPrimaryContact,
+      // The final Buying audit (30-11-2026): Is Billing Contact in its column; Address, Department, Unsubscribed in the old row.
+      is_billing_contact: c.isBillingContact,
+      address: legacyText(c.legacy, "address"),
+      department: legacyText(c.legacy, "department"),
+      unsubscribed: legacyText(c.legacy, "unsubscribed") === "1",
       email_ids: c.emails.map((e) => ({ _key: e.id, email_id: e.emailId, is_primary: e.isPrimary })),
       phone_nos: c.phones.map((p) => ({ _key: p.id, phone: p.phone, is_primary_phone: p.isPrimaryPhone, is_primary_mobile_no: p.isPrimaryMobileNo })),
       links: c.links.map((l) => ({ _key: l.id, link_doctype: l.linkDoctype, link_name: l.linkName, link_title: l.linkTitle })),
@@ -94,7 +107,16 @@ export function saveContact(user: PurchaseUser, req: SaveMasterRequest): Promise
 
       const kept = new Map((before?.links ?? []).map((l) => [linkKey(l), l.linkTitle] as const));
       const links = await linksOf(tx, rowsOf(v, "links"), kept);
-      const extra = { status: str(v, "status") ?? "Passive", salutation: str(v, "salutation"), designation: str(v, "designation"), gender: str(v, "gender"), userEmail };
+      const extra = { status: str(v, "status") ?? "Passive", salutation: str(v, "salutation"), designation: str(v, "designation"), gender: str(v, "gender"), userEmail, isBillingContact: flag(v, "is_billing_contact") };
+      // Address must be one held here (Frappe's link check); it and Department, Unsubscribed go in the old row.
+      const address = str(v, "address");
+      if (address && !(await tx.purchaseAddress.findUnique({ where: { code: address }, select: { id: true } }))) {
+        throw new MasterError(`Could not find Address: ${address}`, { address: `Could not find Address: ${address}` });
+      }
+      const more = { address: address ?? null, department: str(v, "department") ?? null, unsubscribed: flag(v, "unsubscribed") ? "1" : "0" };
+      // A contact made here keeps an empty legacy (the importer's reload guard counts those as made here,
+      // migrate/load.ts) until one of the three is actually set.
+      const anyMore = Boolean(more.address || more.department || more.unsubscribed === "1");
 
       if (!before) {
         const c = await insertContact(
@@ -106,6 +128,7 @@ export function saveContact(user: PurchaseUser, req: SaveMasterRequest): Promise
           user.email,
           extra,
         );
+        if (anyMore) await tx.purchaseContact.update({ where: { id: c.id }, data: { legacy: more } });
         return { id: c.id, notices: [] };
       }
 
@@ -121,6 +144,7 @@ export function saveContact(user: PurchaseUser, req: SaveMasterRequest): Promise
           phone: primary.phone,
           mobileNo: primary.mobileNo,
           ...extra,
+          ...(before.legacy !== null || anyMore ? { legacy: { ...((before.legacy as Record<string, unknown> | null) ?? {}), ...more } as Prisma.InputJsonObject } : {}),
           updatedBy: user.email,
         },
       });
@@ -153,6 +177,7 @@ export function deleteContact(_user: PurchaseUser, id: string): Promise<ActionRe
       if (!c) throw new MasterError("This Contact no longer exists. It may have been deleted.");
       await assertContactUnused(tx, c);
       await tx.purchaseContact.delete({ where: { id: c.id } });
+      await logPurchaseDelete(tx, "Contact", c.code, c.id);
     });
     return undefined;
   });

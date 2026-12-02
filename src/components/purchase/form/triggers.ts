@@ -13,7 +13,9 @@
 //   currency or date → exchange rate; Tax Category → its template and the
 //     items' Item Tax Templates; template → its tax rows; account → row text;
 //   Cost Overhead item → its account; its charge → the Actual GST tax row;
-//   Payment Terms Template → the schedule; Terms → the terms text.
+//   Payment Terms Template → the schedule; Terms → the terms text;
+//   supplier or its address → India Compliance's check of the supplier GSTIN's status against
+//     the PO's date (transaction.js validate_gstin_status), said in a toast.
 import { useMemo, useRef } from "react";
 import { toast } from "sonner";
 import {
@@ -21,6 +23,8 @@ import {
   paymentScheduleFetch, paymentTermFetch, priceListFetch, serviceItemFetch, supplierAddressFetch, supplierFetch,
   taxCategoryFetch, taxRowsFetch, termsFetch, uomFactorFetch,
 } from "@/app/purchase/orders/fetches";
+import { gstinStatusAction } from "@/app/purchase/suppliers/actions";
+import { transactionGstinProblem } from "@/lib/purchase/gst-api/rules";
 import type { ItemRowValues, OrderFormValues } from "@/lib/purchase/orders/form-schema";
 import type { FormCtx } from "./context";
 import { pricedRate } from "./rows";
@@ -87,6 +91,21 @@ export function useTriggers(f: FormCtx) {
       return r;
     }
 
+    /**
+     * transaction.js set_and_validate_gstin_status: on a draft of an Indian registered company (one with a
+     * GSTIN), the supplier GSTIN's status, fetched again when it is missing, unsettled or 30 days old;
+     * a GSTIN not registered, or cancelled, on the PO's date, or neither Active nor Cancelled, is said
+     * with India Compliance's message. Never stops the pick: the old form's dialog, as a toast.
+     */
+    async function checkSupplierGstin(gstin: string | null | undefined) {
+      const { values: v, displays: d, editable } = now();
+      if (!gstin || !editable || !d.companyGstin) return;
+      const r = await gstinStatusAction(gstin, { transactionDate: v.transactionDate });
+      if (!r.ok || !r.value || now().displays.supplierGstin !== gstin) return;
+      const problem = transactionGstinProblem(r.value, now().values.transactionDate);
+      if (problem) toast.error(`${problem.title}: ${problem.message}`, { duration: 10_000 });
+    }
+
     function applyPartyTaxes(t: { taxesAndCharges: string | null; taxes: OrderFormValues["taxes"] | null }) {
       if (t.taxes === null || t.taxes === undefined) return;
       now().patch({ taxesAndCharges: t.taxesAndCharges || null, taxes: t.taxes });
@@ -121,6 +140,7 @@ export function useTriggers(f: FormCtx) {
           priceListCurrency: s.priceListCurrency,
         });
         supplierTds.current = s.taxWithholdingCategory;
+        void checkSupplierGstin(s.address?.gstin);
         applyPartyTaxes(s.taxes);
         if (s.currency !== before.currency) {
           now().set("currency", s.currency);
@@ -143,6 +163,7 @@ export function useTriggers(f: FormCtx) {
         const r = got(await supplierAddressFetch(code, now().values.supplier, party()));
         if (!r) return;
         now().setDisplays({ addressDisplay: r.address.display, supplierGstin: r.address.gstin, gstCategory: r.address.gstCategory ?? now().displays.gstCategory });
+        void checkSupplierGstin(r.address.gstin);
         const before = now().values.taxCategory;
         now().set("taxCategory", r.taxCategory);
         applyPartyTaxes(r.taxes);
@@ -248,13 +269,6 @@ export function useTriggers(f: FormCtx) {
         });
       },
 
-      /** set_warehouse: the Target Warehouse goes into every row. */
-      setWarehouse(code: string | null) {
-        now().set("setWarehouse", code);
-        if (!code) return;
-        now().values.items.forEach((_, i) => now().setRow("items", i, { warehouse: code }));
-      },
-
       async itemCode(index: number, code: string | null) {
         now().setRow("items", index, { itemCode: code ?? "" });
         if (!code) return;
@@ -290,6 +304,12 @@ export function useTriggers(f: FormCtx) {
         if (!uom || !row?.itemCode) return;
         const factor = got(await uomFactorFetch(row.itemCode, uom));
         if (factor) now().setRow("items", index, { conversionFactor: factor });
+        else if (factor === null) {
+          // A unit the item does not list and the units table cannot convert (owner, 1 Dec 2026: every unit may
+          // be picked): its factor is left blank for the user, never the previous unit's, and the save asks for it.
+          now().setRow("items", index, { conversionFactor: 0 });
+          toast.info(`Set the UOM Conversion Factor for ${uom} on row ${index + 1} (how many stock units make one ${uom}): open the row with the pencil.`);
+        }
       },
 
       /** price_list_rate / discount_percentage / discount_amount / margin_*: the row's rate follows. */

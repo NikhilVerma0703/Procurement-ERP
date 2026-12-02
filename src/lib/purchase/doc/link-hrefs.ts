@@ -7,7 +7,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "../server/db";
 import { docRecordPath, gateEntryPath, masterPath, orderPath, receiptPath } from "../routes";
 import { isTable, type DoctypeLayout } from "./layout";
-import { DOC_SCREENS } from "./screens";
+import { DOC_SCREENS, storeFrom } from "./screens";
 
 type Doc = Record<string, unknown>;
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -51,9 +51,8 @@ export async function linkHrefs(l: DoctypeLayout, doc: Doc, children: Record<str
   for (const s of DOC_SCREENS) {
     const list = names(s.doctype);
     if (!list.length) continue;
-    const table = s.store.kind === "table" ? Prisma.raw(`"${s.store.table}"`) : Prisma.raw("purchase_documents");
-    const scoped = s.store.kind === "generic" ? Prisma.sql`AND doctype = ${s.doctype}` : Prisma.empty;
-    many(s.doctype, db.$queryRaw<{ id: string; name: string }[]>`SELECT id, legacy->>'name' AS name FROM ${table} WHERE legacy->>'name' IN (${Prisma.join(list)}) ${scoped}`, (r) => r.name, (id) => docRecordPath(s.path, id));
+    const scoped = s.store.kind === "generic" ? Prisma.sql`AND t.doctype = ${s.doctype}` : Prisma.empty;
+    many(s.doctype, db.$queryRaw<{ id: string; name: string }[]>`SELECT t.id, t.legacy->>'name' AS name FROM ${Prisma.raw(storeFrom(s))} WHERE t.legacy->>'name' IN (${Prisma.join(list)}) ${scoped}`, (r) => r.name, (id) => docRecordPath(s.path, id));
   }
   await Promise.all(jobs);
   return hrefs;

@@ -4,8 +4,8 @@
 // Stock (docs/12 §6). The modules and their cards are routes.ts; who may open one is access.ts.
 // Pure: the standalone sidebar uses it now, the Main ERP's nav model at the merge.
 
-import { purchaseCan, type PurchaseAction } from "./access";
-import { PURCHASE_MODULES, type PurchaseNavModule } from "./routes";
+import { purchaseCan, type PurchaseAction } from "./access.ts";
+import { PURCHASE_MODULES, type PurchaseNavModule } from "./routes.ts";
 
 /** The permission each module's pages ask for (their page gate). */
 export const MODULE_ACTION: Record<PurchaseNavModule["key"], PurchaseAction> = { buying: "view", stock: "stock" };

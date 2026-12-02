@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { MasterFooter } from "@/components/purchase/masters/MasterFooter";
 import { MasterScreen } from "@/components/purchase/masters/MasterScreen";
+import { PartyLinksMenu } from "@/components/purchase/masters/PartyLinksMenu";
 import { purchaseCan } from "@/lib/purchase/access";
 import { loadAddress } from "@/lib/purchase/masters/address/server";
 import { db } from "@/lib/purchase/server/db";
@@ -33,6 +34,8 @@ export default async function AddressPage({ params }: { params: Promise<{ id: st
       editable={purchaseCan(gate.user, "masters")}
       save={saveAddressAction.bind(null, doc.id, doc.updatedAt)}
       remove={deleteAddressAction.bind(null, doc.id)}
+      // Links ▾ (address.js / contact.js): each linked party (the final Buying audit, 30-11-2026).
+      actions={<PartyLinksMenu values={doc.values} />}
       footer={<MasterFooter created={doc.created} edited={doc.edited} viewer={gate.user!.email} />}
     />
   );
