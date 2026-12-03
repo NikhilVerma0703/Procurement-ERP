@@ -176,6 +176,53 @@
    "dependsOn": "eval:in_list([\"Material Transfer\", \"Material Receipt\"], doc.purpose)"
   },
   {
+   "fieldname": "consumption_section",
+   "label": "Consumption",
+   "fieldtype": "Section Break",
+   "dependsOn": "eval:doc.purpose==\"Material Issue\"",
+   "description": "Who used the material, and for what (Stock Consumption, owner 03-12-2026)."
+  },
+  {
+   "fieldname": "custom_department",
+   "label": "Consumed By Department",
+   "fieldtype": "Link",
+   "options": "Consumption Department",
+   "dependsOn": "eval:doc.purpose==\"Material Issue\"",
+   "inStandardFilter": true
+  },
+  {
+   "fieldname": "custom_consumed_for_batch",
+   "label": "For Batch",
+   "fieldtype": "Data",
+   "dependsOn": "eval:doc.purpose==\"Material Issue\"",
+   "description": "The production batch the material went into, if any."
+  },
+  {
+   "fieldname": "consumption_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "custom_station",
+   "label": "Station / Machine",
+   "fieldtype": "Data",
+   "dependsOn": "eval:doc.purpose==\"Material Issue\""
+  },
+  {
+   "fieldname": "custom_used_by",
+   "label": "Used By",
+   "fieldtype": "Data",
+   "dependsOn": "eval:doc.purpose==\"Material Issue\"",
+   "description": "The person at the station."
+  },
+  {
+   "fieldname": "custom_consumption_source",
+   "label": "Entered From",
+   "fieldtype": "Data",
+   "readOnly": true,
+   "hidden": true,
+   "noCopy": true
+  },
+  {
    "fieldname": "bom_info_section",
    "label": "BOM Info",
    "fieldtype": "Section Break",

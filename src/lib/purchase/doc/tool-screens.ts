@@ -50,4 +50,9 @@ export const TOOL_SCREENS: readonly DocScreen[] = [
     store: generic, sort: { field: "modified", order: "desc" }, editable: true,
   },
   { key: "defects", doctype: "Defects", path: PURCHASE_PATHS.defects, card: "Tools", store: generic, sort: { field: "modified", order: "desc" }, editable: true },
+  // Stock Consumption's departments (owner, 03-12-2026): the Consumables ERP's eight, kept as a master the store edits.
+  {
+    key: "consumptionDepartments", doctype: "Consumption Department", path: PURCHASE_PATHS.consumptionDepartments, card: "Settings",
+    store: generic, sort: { field: "department_name", order: "asc" }, editable: true,
+  },
 ];

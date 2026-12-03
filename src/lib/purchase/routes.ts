@@ -53,6 +53,12 @@ export const PURCHASE_PATHS = {
   qualityInspectionTemplates: "/purchase/quality-inspection-templates",
   quickStockBalance: "/purchase/quick-stock-balance",
   defects: "/purchase/defects",
+  // Stock Consumption (owner, 03-12-2026): the quick consumption entry, its department master, its reports and dashboard.
+  stockConsumption: "/purchase/stock-consumption",
+  consumptionDepartments: "/purchase/consumption-departments",
+  consumptionDashboard: "/purchase/consumption-dashboard",
+  itemWiseConsumption: "/purchase/item-wise-consumption",
+  departmentWiseConsumption: "/purchase/department-wise-consumption",
   // … and the five reports (stock/reports-more.ts).
   stockProjectedQty: "/purchase/stock-projected-qty",
   stockSummary: "/purchase/stock-summary",
@@ -249,7 +255,7 @@ export const PURCHASE_MODULES: readonly PurchaseNavModule[] = [
     label: "Stock",
     groups: [
       // The old sidebar's "Stock" opened the workspace page: its shortcuts, dashboard and cards (30-11-2026).
-      { label: "Workspace", rows: [{ href: PURCHASE_PATHS.stockWorkspace, label: "Stock" }] },
+      { label: "Workspace", rows: [{ href: PURCHASE_PATHS.stockWorkspace, label: "Stock" }, { href: PURCHASE_PATHS.consumptionDashboard, label: "Consumption Dashboard" }] },
       {
         label: "Items and Pricing",
         rows: marked([
@@ -272,6 +278,7 @@ export const PURCHASE_MODULES: readonly PurchaseNavModule[] = [
         rows: marked([
           { href: PURCHASE_PATHS.materialRequests, label: "Material Request" },
           { href: PURCHASE_PATHS.stockEntries, label: "Stock Entry" },
+          { href: PURCHASE_PATHS.stockConsumption, label: "Stock Consumption" },
           { href: PURCHASE_PATHS.deliveryNotes, label: "Delivery Note" },
           { href: PURCHASE_PATHS.gateEntries, label: "Gate Entry" },
           { href: PURCHASE_PATHS.receipts, label: "Purchase Receipt" },
@@ -292,6 +299,7 @@ export const PURCHASE_MODULES: readonly PurchaseNavModule[] = [
           { href: PURCHASE_PATHS.brands, label: "Brand" },
           { href: PURCHASE_PATHS.itemAttributes, label: "Item Attribute" },
           { href: PURCHASE_PATHS.uomConversionFactors, label: "UOM Conversion Factor" },
+          { href: PURCHASE_PATHS.consumptionDepartments, label: "Consumption Department" },
         ],
       },
       {
@@ -349,6 +357,9 @@ export const PURCHASE_MODULES: readonly PurchaseNavModule[] = [
           { href: PURCHASE_PATHS.stockAgeing, label: "Stock Ageing" },
           { href: PURCHASE_PATHS.itemPriceStock, label: "Item Price Stock" },
           { href: PURCHASE_PATHS.warehouseWiseStockBalance, label: "Warehouse Wise Stock Balance" },
+          // Stock Consumption (owner, 03-12-2026).
+          { href: PURCHASE_PATHS.itemWiseConsumption, label: "Item-wise Consumption" },
+          { href: PURCHASE_PATHS.departmentWiseConsumption, label: "Department-wise Consumption" },
         ],
       },
     ],

@@ -48,7 +48,9 @@ export type DocScreenKey =
   | "itemManufacturers" | "customsTariffNumbers" | "materialRequests" | "stockEntries" | "deliveryNotes" | "pickLists" | "deliveryTrips"
   | "gateEntries" | "receipts" | "supplierGroups" | MasterKey | StockMasterKey
   // The Tools card and Defects (final audit, 30-11-2026; stock/tool-screens.ts).
-  | "stockReconciliations" | "landedCostVouchers" | "packingSlips" | "qualityInspections" | "qualityInspectionTemplates" | "defects";
+  | "stockReconciliations" | "landedCostVouchers" | "packingSlips" | "qualityInspections" | "qualityInspectionTemplates" | "defects"
+  // Stock Consumption (owner, 03-12-2026).
+  | "consumptionDepartments";
 
 export interface DocScreen {
   /** Its name in routes.ts, and its likes' kind (like-rules.ts). */

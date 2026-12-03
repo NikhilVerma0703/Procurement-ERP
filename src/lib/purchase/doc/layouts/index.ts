@@ -13,6 +13,7 @@ import l6 from "./contact-email.json";
 import l7 from "./contact-phone.json";
 import l8 from "./customs-tariff-number.json";
 import l9 from "./defects.json";
+import consumptionDepartment from "./consumption-department.json";
 import l10 from "./delivery-note.json";
 import l11 from "./delivery-note-item.json";
 import l12 from "./delivery-stop.json";
@@ -183,4 +184,6 @@ export const LAYOUTS: Record<string, DoctypeLayout> = {
   ...STOCK_MASTER_LAYOUTS,
   ...STOCK_TOOL_LAYOUTS,
   ...BUYING_LAYOUTS,
+  // Stock Consumption (owner, 03-12-2026): who consumed what — the Consumables ERP's departments.
+  "Consumption Department": consumptionDepartment as DoctypeLayout,
 };

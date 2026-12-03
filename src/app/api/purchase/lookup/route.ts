@@ -368,6 +368,14 @@ const LOOKUPS: Record<string, (a: Args) => Promise<Row[]>> = {
   brand: async ({ q }) => docNames("Brand", q),
   uomCategory: async ({ q }) => docNames("UOM Category", q),
   warehouseType: async ({ q }) => docNames("Warehouse Type", q),
+  // Stock Consumption's departments (owner, 03-12-2026): the enabled ones.
+  consumptionDepartment: async ({ q }) =>
+    (await db.purchaseDocument.findMany({
+      where: { doctype: "Consumption Department", NOT: { legacy: { path: ["enabled"], equals: "0" } }, ...(q ? { erpnextName: has(q) } : {}) },
+      select: { erpnextName: true },
+      take: 60,
+      orderBy: { erpnextName: "asc" },
+    })).map((r) => ({ value: r.erpnextName })),
 
   // Supplier Group's Parent Supplier Group (supplier_group.js): groups only, not the group itself (the final Buying
   // audit, 30-11-2026).

@@ -55,7 +55,7 @@ describe("which lookups need the Stock action", () => {
 
   it("gates the Stock module's records and the Stock forms' own pickers, nothing else", () => {
     expect([...STOCK_LOOKUPS].sort()).toEqual([
-      "batch", "fiscalYear", "gateEntry", "gateEntryOrder", "parentWarehouse", "productBundle", "purchaseOrder", "qiItem", "qiReference", "qiTemplate", "receiptRowInspection",
+      "batch", "consumptionDepartment", "fiscalYear", "gateEntry", "gateEntryOrder", "parentWarehouse", "productBundle", "purchaseOrder", "qiItem", "qiReference", "qiTemplate", "receiptRowInspection",
       "stockEntryType", "submittedReceipt", "uomCategory", "warehouseType",
     ]);
     for (const t of TYPES) expect(lookupAction(t)).toBe(STOCK_LOOKUPS.has(t) ? "stock" : "view");
@@ -115,7 +115,9 @@ describe("no screen a buyer can open asks a gated lookup", () => {
   it("the PO form and list, the Buying masters' forms, every component outside the Stock screens", () => {
     // Where a gated type may be named: the Stock forms, the Stock screens' generic form, the rule itself, the route,
     // and the Stock reports' registry (its page asks the stock gate first: app/purchase/reports/[report]).
-    const STOCK_FILES = [/^src\/components\/purchase\/stock\//, /^src\/lib\/purchase\/doc\/master-form\.ts$/, /^src\/lib\/purchase\/lookup-access\.ts$/, /^src\/lib\/purchase\/stock\/stock-entry\.ts$/, /^src\/lib\/purchase\/stock\/tool-form\.ts$/, /^src\/lib\/purchase\/stock\/reports-stock-more-data\.ts$/, /^src\/app\/api\/purchase\/lookup\//];
+    const STOCK_FILES = [/^src\/components\/purchase\/stock\//, /^src\/lib\/purchase\/doc\/master-form\.ts$/, /^src\/lib\/purchase\/lookup-access\.ts$/, /^src\/lib\/purchase\/stock\/stock-entry\.ts$/, /^src\/lib\/purchase\/stock\/tool-form\.ts$/, /^src\/lib\/purchase\/stock\/reports-stock-more-data\.ts$/, /^src\/app\/api\/purchase\/lookup\//,
+      // Stock Consumption's reports (owner, 03-12-2026): their pages ask the stock gate first.
+      /^src\/app\/purchase\/(item|department)-wise-consumption\//];
     const files = [...walk("src/components/purchase"), ...walk("src/app/purchase"), ...walk("src/lib/purchase")].filter((f) => !f.includes("/migrate/"));
     expect(files.length).toBeGreaterThan(100);
     const found: string[] = [];

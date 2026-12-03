@@ -103,7 +103,7 @@ export const LOOKUP_DOCTYPE: Readonly<Record<string, string>> = {
   hsnCode: "GST HSN Code", itemAttribute: "Item Attribute", itemAttributeValue: "Item Attribute Value", user: "User",
   taxWithholdingCategory: "Tax Withholding Category", item: "Item", serviceItem: "Item", currency: "Currency", priceList: "Price List",
   // Stock › Settings' lookups (doc/screens-stock.ts, 30-11-2026).
-  parentWarehouse: "Warehouse", brand: "Brand", uomCategory: "UOM Category", warehouseType: "Warehouse Type",
+  parentWarehouse: "Warehouse", brand: "Brand", uomCategory: "UOM Category", warehouseType: "Warehouse Type", consumptionDepartment: "Consumption Department",
   parentSupplierGroup: "Supplier Group",
   // The Tools card's lookups (lane 5; a Quality Inspection's reference is dynamic: a receipt as a rule).
   submittedReceipt: "Purchase Receipt", qiReference: "Purchase Receipt", qiItem: "Item", receiptRowInspection: "Quality Inspection",

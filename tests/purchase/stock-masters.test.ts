@@ -58,6 +58,8 @@ describe("Stock › Settings and Serial No and Batch: the screens", () => {
     for (const g of stock.groups) for (const r of g.rows) expect(known.has(r.href), r.label).toBe(true);
     expect(stock.groups.find((g) => g.label === "Settings")!.rows.map((r) => r.label)).toEqual([
       "Stock Settings", "Warehouse", "Unit of Measure (UOM)", "Item Variant Settings", "Brand", "Item Attribute", "UOM Conversion Factor",
+      // Stock Consumption (owner, 03-12-2026).
+      "Consumption Department",
     ]);
   });
 

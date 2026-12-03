@@ -58,6 +58,7 @@ export const LIKE_DOCTYPE = {
   qualityInspections: "Quality Inspection",
   qualityInspectionTemplates: "Quality Inspection Template",
   defects: "Defects",
+  consumptionDepartments: "Consumption Department",
   // The final Buying audit (30-11-2026).
   supplierGroups: "Supplier Group",
 } as const;

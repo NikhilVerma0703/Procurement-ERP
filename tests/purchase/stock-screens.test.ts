@@ -24,15 +24,16 @@ describe("the sidebar", () => {
   it("lists every section of Stock › Masters & Reports, in the old workspace's order", () => {
     const stock = PURCHASE_MODULES.find((m) => m.key === "stock")!;
     expect(stock.groups.map((g) => [g.label, g.rows.map((r) => r.label)])).toEqual([
-      ["Workspace", ["Stock"]],
+      // Stock Consumption (owner, 03-12-2026): its dashboard, entry, department master and two reports.
+      ["Workspace", ["Stock", "Consumption Dashboard"]],
       ["Items and Pricing", ["Item", "Item Group", "Product Bundle", "Price List", "Item Price", "Shipping Rule", "Pricing Rule", "Item Alternative", "Item Manufacturer", "Customs Tariff Number"]],
-      ["Stock Transactions", ["Material Request", "Stock Entry", "Delivery Note", "Gate Entry", "Purchase Receipt", "Pick List", "Delivery Trip"]],
-      ["Settings", ["Stock Settings", "Warehouse", "Unit of Measure (UOM)", "Item Variant Settings", "Brand", "Item Attribute", "UOM Conversion Factor"]],
+      ["Stock Transactions", ["Material Request", "Stock Entry", "Stock Consumption", "Delivery Note", "Gate Entry", "Purchase Receipt", "Pick List", "Delivery Trip"]],
+      ["Settings", ["Stock Settings", "Warehouse", "Unit of Measure (UOM)", "Item Variant Settings", "Brand", "Item Attribute", "UOM Conversion Factor", "Consumption Department"]],
       ["Serial No and Batch", ["Serial No", "Batch", "Serial No Service Contract Expiry", "Serial No Status", "Serial No Warranty Expiry"]],
       ["Tools", ["Stock Reconciliation", "Landed Cost Voucher", "Packing Slip", "Quality Inspection", "Quality Inspection Template", "Quick Stock Balance"]],
       ["Key Reports", ["Item-wise Price List Rate", "Stock Analytics", "Stock Qty vs Serial No Count", "Purchase Receipt Trends", "Purchase Order Analysis", "Item Shortage Report", "Batch-Wise Balance History"]],
       ["Other Reports", ["Requested Items To Be Transferred", "Batch Item Expiry Status", "Item Prices", "Itemwise Recommended Reorder Level", "Item Variant Details"]],
-      ["Stock Reports", ["Stock Ledger", "Stock Balance", "Stock Projected Qty", "Stock Summary", "Stock Ageing", "Item Price Stock", "Warehouse Wise Stock Balance"]],
+      ["Stock Reports", ["Stock Ledger", "Stock Balance", "Stock Projected Qty", "Stock Summary", "Stock Ageing", "Item Price Stock", "Warehouse Wise Stock Balance", "Item-wise Consumption", "Department-wise Consumption"]],
     ]);
     const known = new Set<string>(Object.values(PURCHASE_PATHS));
     for (const g of stock.groups) for (const r of g.rows) expect(known.has(r.href), r.label).toBe(true);
@@ -78,7 +79,8 @@ describe("the list view, from the DocType's definition", () => {
     const names = (d: string) => standardFilters(L(d)).map((f) => f.fieldname);
     expect(names("Material Request")).toEqual(["name", "title", "material_request_type", "company", "status"]);
     expect(names("Item Price")).toEqual(["name", "item_code", "item_name", "price_list", "reference"]);
-    expect(names("Stock Entry")).toEqual(["name", "stock_entry_type", "from_warehouse", "to_warehouse"]);
+    // custom_department: Stock Consumption's Department (owner, 03-12-2026).
+    expect(names("Stock Entry")).toEqual(["name", "stock_entry_type", "custom_department", "from_warehouse", "to_warehouse"]);
     expect(names("Delivery Note")).toEqual(["name", "title", "customer", "company", "set_target_warehouse", "status"]);
     expect(names("Delivery Trip")).toEqual(["name", "driver_name", "status"]);
     expect(names("Gate Entry")).toEqual(["name"]);

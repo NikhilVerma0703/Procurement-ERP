@@ -32,6 +32,7 @@ export const STOCK_LOOKUPS: ReadonlySet<string> = new Set([
   "receiptRowInspection", // a receipt row's Quality Inspection
   "qiTemplate", // Quality Inspection Template
   "productBundle", // a Material Request's Get Items From › Product Bundle
+  "consumptionDepartment", // Stock Consumption's Department (owner, 03-12-2026)
 ]);
 
 /** The action a search of this lookup type needs. */

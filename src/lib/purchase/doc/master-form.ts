@@ -139,6 +139,7 @@ export const LINK_LOOKUP: Readonly<Record<string, string>> = {
   Brand: "brand",
   "UOM Category": "uomCategory",
   "Warehouse Type": "warehouseType",
+  "Consumption Department": "consumptionDepartment",
 };
 
 export interface LinkLookup {

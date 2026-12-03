@@ -50,6 +50,7 @@ describe("the Tools card", () => {
     const editable = Object.fromEntries(TOOL_SCREENS.map((s) => [s.doctype, s.editable]));
     expect(editable).toEqual({
       "Stock Reconciliation": true, "Landed Cost Voucher": true, "Packing Slip": false, "Quality Inspection": true, "Quality Inspection Template": true, Defects: true,
+      "Consumption Department": true,
     });
   });
 

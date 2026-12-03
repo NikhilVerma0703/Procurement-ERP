@@ -1,0 +1,36 @@
+{
+ "doctype": "Consumption Department",
+ "module": "Stock",
+ "istable": false,
+ "issingle": false,
+ "isSubmittable": false,
+ "autoname": "field:department_name",
+ "showTitleFieldInLink": false,
+ "titleField": null,
+ "sortField": "department_name",
+ "sortOrder": "ASC",
+ "searchFields": null,
+ "defaultPrintFormat": null,
+ "fields": [
+  {
+   "fieldname": "department_name",
+   "label": "Department Name",
+   "fieldtype": "Data",
+   "reqd": true,
+   "inListView": true,
+   "inStandardFilter": true
+  },
+  {
+   "fieldname": "enabled",
+   "label": "Enabled",
+   "fieldtype": "Check",
+   "default": "1",
+   "inListView": true
+  },
+  {
+   "fieldname": "description",
+   "label": "Description",
+   "fieldtype": "Small Text"
+  }
+ ]
+}

@@ -69,6 +69,7 @@ const DOCTYPES: readonly (SearchDoctype & { action: "view" | "stock"; createActi
   ...stockScreen("Quality Inspection", PURCHASE_PATHS.qualityInspections, null, true),
   ...stockScreen("Quality Inspection Template", PURCHASE_PATHS.qualityInspectionTemplates, null, true),
   ...stockScreen("Defects", PURCHASE_PATHS.defects, null, true),
+  ...stockScreen("Consumption Department", PURCHASE_PATHS.consumptionDepartments, null, true),
 ];
 
 function stockScreen(doctype: string, list: string, title: string | null, entered: boolean) {
