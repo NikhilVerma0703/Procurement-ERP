@@ -116,6 +116,9 @@ export function OrderForm({
 
   const save = useCallback(async () => {
     if (busy) return;
+    // A change still fetching its details (a supplier's address, contact, taxes) saves only once they are in:
+    // saved halfway, the PO would keep the new supplier with the old one's address (triggers.ts `fetching`).
+    if (t.fetching()) return void toast("Still fetching the details of your last change. Save again in a moment.");
     const empty = { items: [] as number[] };
     f.values.items.forEach((r, i) => {
       if (!(r.itemCode || r.scheduleDate || Number(r.rate) || r.uom)) empty.items.push(i);
@@ -135,7 +138,19 @@ export function OrderForm({
     } finally {
       setBusy(null);
     }
-  }, [busy, f, doc.id, doc.updatedAt, doc.amendedFrom, isNew, router, showErrors]);
+  }, [busy, f, t, doc.id, doc.updatedAt, doc.amendedFrom, isNew, router, showErrors]);
+
+  /**
+   * Print draws the PO as it is saved (the print page reads it from the database), so a form with unsaved changes
+   * is not printed: it would show the old values, the old supplier among them (owner, 04-12-2026: "Ensure the print
+   * always fetches the latest saved PO data"; these sheets are signed and sent). Frappe printed anyway, with a
+   * warning that the changes might not appear; here the print waits for Save.
+   */
+  const printRefused = useCallback(() => {
+    if (!f.dirty) return false;
+    toast.error("This Purchase Order has unsaved changes. Save it first: the print shows the Purchase Order as saved.");
+    return true;
+  }, [f.dirty]);
 
   const update = useCallback(async () => {
     if (busy || !doc.id) return;
@@ -347,7 +362,8 @@ export function OrderForm({
             onUpdateItems={() => setUpdatingItems(true)}
             onPrev={() => void navigate(true)}
             onNext={() => void navigate(false)}
-            onPrint={() => doc.id && router.push(orderPrintPath(doc.id))}
+            onPrint={() => doc.id && !printRefused() && router.push(orderPrintPath(doc.id))}
+            printRefused={printRefused}
             onJump={() => setJumping(true)}
             onLinks={showLinks}
             onCopy={() => void copyToClipboard()}
@@ -454,6 +470,8 @@ function Buttons(p: {
   onPrev: () => void;
   onNext: () => void;
   onPrint: () => void;
+  /** Says why the PO may not be printed now, and returns true then (unsaved changes). */
+  printRefused: () => boolean;
   onJump: () => void;
   onLinks: () => void;
   onCopy: () => void;
@@ -515,7 +533,15 @@ function Buttons(p: {
           <button type="button" className="po-btn-secondary px-2" aria-label="Next Document" title="Next Document" onClick={p.onNext}>
             <ChevronRight className="h-4 w-4" />
           </button>
-          <Link href={orderPrintPath(doc.id)} className="po-btn-secondary px-2.5" aria-label="Print" title="Print">
+          <Link
+            href={orderPrintPath(doc.id)}
+            className="po-btn-secondary px-2.5"
+            aria-label="Print"
+            title="Print"
+            onClick={(e) => {
+              if (p.printRefused()) e.preventDefault();
+            }}
+          >
             <Printer className="h-4 w-4" />
           </Link>
         </>

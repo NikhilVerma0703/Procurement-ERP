@@ -14,10 +14,29 @@
 //
 // Print prints the page alone (the browser's dialog also saves it as a PDF). PDF downloads the server's
 // PDF where the record has one (the PO sheets), else opens the same print dialog.
+//
+// Loading (owner, 04-12-2026: "the print page frequently fails to load … I have to refresh multiple times"):
+//   * the frame is put in the page once the page runs, not in the server's HTML: a frame that finished loading
+//     before the page came alive never told it so — its height was never measured and Print did not know it was
+//     there;
+//   * each load asks for the page afresh (a stamp in the address), so nothing on the way hands back an older copy
+//     of the PO;
+//   * a load that comes back empty, or has not come back after 20 seconds, is asked once more by itself, then
+//     says so with a Retry;
+//   * Print pressed while the page is still on its way prints it once it is in.
+//
+// The PO sheets (owner, 04-12-2026: the POs are printed, signed by the MD, scanned and sent, so "Use the PDF
+// sheet"): in the formats the server has a sheet for (sheetFormats), the view shows that very PDF — the one the
+// list's Print downloads and the emails attach — and Print prints it, so paper, download and email are one
+// sheet. It is fetched afresh each time (no-store), checked to be a PDF, and shown from memory; a refusal
+// (a cancelled PO) is said in place of the sheet. A browser that will not print a framed PDF (Firefox) gets the
+// sheet in its own tab to print from there. The other formats (Standard and the seven HTML-only ones) print as
+// before.
 import Link from "next/link";
-import { FileText, Maximize2, MoreHorizontal, Printer, RefreshCw } from "lucide-react";
+import { FileText, Loader2, Maximize2, MoreHorizontal, Printer, RefreshCw } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { cn } from "@/lib/purchase/cn";
 import { usePopover } from "../ui/usePopover";
 
@@ -30,6 +49,10 @@ export interface PrintScreenProps {
   formHref: string;
   /** The server's PDF of the record in a format, where there is one. */
   pdfBase?: string | null;
+  /** The formats the server has a PDF for (all of them when absent). */
+  pdfFormats?: readonly string[];
+  /** The formats shown and printed as the server's PDF (see the head of this file). */
+  sheetFormats?: readonly string[];
   /** The heading: crumbs and the record's name. */
   crumbs: readonly string[];
   title: string;
@@ -43,6 +66,11 @@ const OPTIONS = [
 
 const withQuery = (base: string, q: Record<string, string>) => `${base}${base.includes("?") ? "&" : "?"}${new URLSearchParams(q)}`;
 
+/** How long a load may take before it is asked again. */
+const LOAD_TIMEOUT_MS = 20_000;
+
+type FrameState = "loading" | "ready" | "failed";
+
 export function PrintScreen(p: PrintScreenProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -51,6 +79,15 @@ export function PrintScreen(p: PrintScreenProps) {
   const [opts, setOpts] = useState<Record<string, boolean>>({});
   const [version, setVersion] = useState(0);
   const [height, setHeight] = useState<number | null>(null);
+  // 0 until the page runs: the frame is drawn from then on (see the head of this file).
+  const [stamp, setStamp] = useState(0);
+  const [state, setState] = useState<FrameState>("loading");
+  // Why it failed, when the server said so (a refusal of the sheet).
+  const [failure, setFailure] = useState<string | null>(null);
+  // The sheet, fetched and held in memory (an object URL), in the sheet formats.
+  const [sheetUrl, setSheetUrl] = useState<string | null>(null);
+  const retried = useRef(false);
+  const printWhenReady = useRef(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const menu = usePopover<HTMLDivElement>();
 
@@ -60,24 +97,127 @@ export function PrintScreen(p: PrintScreenProps) {
     return q;
   }, [format, letterhead, opts]);
   const pageHref = withQuery(p.pageBase, query);
+  const sheetHref = p.pdfBase && p.sheetFormats?.includes(format) ? withQuery(p.pdfBase, { format }) : null;
+  const frameSrc = sheetHref ? sheetUrl : stamp ? withQuery(pageHref, { _: String(stamp) }) : null;
+
+  // A new format or option earns a new automatic retry (a manual Refresh or Retry too: retry(false)).
+  useEffect(() => {
+    retried.current = false;
+  }, [pageHref]);
+  // A new format, option or Refresh: load afresh.
+  useEffect(() => {
+    setStamp(Date.now());
+    setState("loading");
+    setFailure(null);
+    setHeight(null);
+  }, [pageHref, version]);
+
+  const retry = useCallback((auto: boolean) => {
+    retried.current = auto;
+    setVersion((v) => v + 1);
+  }, []);
+
+  // The sheet formats: fetch the PDF afresh and show it from memory.
+  useEffect(() => {
+    if (!sheetHref || !stamp) return;
+    const ctl = new AbortController();
+    let url: string | null = null;
+    setSheetUrl(null);
+    void (async () => {
+      try {
+        const res = await fetch(withQuery(sheetHref, { _: String(stamp) }), { cache: "no-store", signal: ctl.signal });
+        if (res.ok && res.headers.get("content-type")?.startsWith("application/pdf")) {
+          const blob = await res.blob();
+          if (!blob.size) throw new Error("An empty PDF");
+          url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+          setSheetUrl(url);
+          return;
+        }
+        // The server's refusal page (a title and a message): said as it came, not asked again.
+        const page = new DOMParser().parseFromString(await res.text(), "text/html");
+        setFailure(page.querySelector("p")?.textContent?.trim() || page.body.textContent?.trim() || `The server answered ${res.status}.`);
+        setState("failed");
+      } catch {
+        if (ctl.signal.aborted) return;
+        if (!retried.current) retry(true);
+        else setState("failed");
+      }
+    })();
+    return () => {
+      ctl.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [sheetHref, stamp, retry]);
+
+  const doPrint = useCallback(() => {
+    const w = frame.current?.contentWindow;
+    if (!w) return;
+    try {
+      w.focus();
+      w.print();
+    } catch {
+      // A browser that keeps a framed PDF to itself (Firefox): the sheet in its own tab, printed from there.
+      if (sheetUrl) {
+        window.open(sheetUrl, "_blank");
+        toast("The PDF opened in a new tab. Print it from there.");
+      }
+    }
+  }, [sheetUrl]);
+
+  // Not back in time: ask once more, then say so.
+  useEffect(() => {
+    if (state !== "loading" || !stamp) return;
+    const timer = window.setTimeout(() => {
+      if (!retried.current) retry(true);
+      else setState("failed");
+    }, LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [state, stamp, retry]);
+
+  const onLoad = () => {
+    // The sheet: in once its frame has loaded it (the PDF viewer's page is not ours to look into).
+    if (sheetHref) {
+      if (!sheetUrl) return;
+      setState("ready");
+      if (printWhenReady.current) {
+        printWhenReady.current = false;
+        doPrint();
+      }
+      return;
+    }
+    const d = frame.current?.contentDocument;
+    // The empty document a frame starts with is not the print.
+    if (!d || d.URL === "about:blank") return;
+    // A page with nothing in it (a dropped connection, a server that answered nothing) is not the print either.
+    // A refusal ("Not allowed to print cancelled documents") has text, and is shown as it came.
+    if (!d.body || !d.body.textContent?.trim()) {
+      if (!retried.current) retry(true);
+      else setState("failed");
+      return;
+    }
+    setHeight(d.documentElement.scrollHeight + 4);
+    setState("ready");
+    if (printWhenReady.current) {
+      printWhenReady.current = false;
+      doPrint();
+    }
+  };
 
   const choose = (f: string) => {
     setFormat(f);
-    setHeight(null);
     // The address keeps the choice: a reload or a shared link opens the same format.
     router.replace(`${pathname}?${new URLSearchParams({ format: f })}`, { scroll: false });
   };
-  const fullPage = () => window.open(pageHref, "_blank", "noopener");
-  const refresh = () => {
-    setHeight(null);
-    setVersion((v) => v + 1);
-  };
+  const fullPage = () => window.open(sheetHref ?? pageHref, "_blank", "noopener");
+  const refresh = () => retry(false);
   const print = () => {
-    frame.current?.contentWindow?.focus();
-    frame.current?.contentWindow?.print();
+    if (state === "ready") return doPrint();
+    if (state === "failed") return void toast.error(failure ?? "The print did not load. Press Retry, then Print.");
+    printWhenReady.current = true;
+    toast("The print is still loading. It will print as soon as it is in.");
   };
   const pdf = () => {
-    if (p.pdfBase) window.location.href = withQuery(p.pdfBase, { format, download: "1" });
+    if (p.pdfBase && (!p.pdfFormats || p.pdfFormats.includes(format))) window.location.href = withQuery(p.pdfBase, { format, download: "1" });
     else print();
   };
 
@@ -161,19 +301,35 @@ export function PrintScreen(p: PrintScreenProps) {
             </label>
           ))}
         </aside>
-        <div className={cn("rounded-card bg-[#d1d8dd]")}>
-          <iframe
-            ref={frame}
-            key={`${pageHref}#${version}`}
-            src={pageHref}
-            title={`${p.title} print`}
-            className="w-full rounded-card border-0"
-            style={{ height: height ? `${height}px` : "78vh" }}
-            onLoad={() => {
-              const d = frame.current?.contentDocument;
-              if (d?.documentElement) setHeight(d.documentElement.scrollHeight + 4);
-            }}
-          />
+        <div className={cn("relative rounded-card bg-[#d1d8dd]")} style={{ minHeight: "78vh" }}>
+          {frameSrc && (
+            <iframe
+              ref={frame}
+              key={frameSrc}
+              src={frameSrc}
+              title={`${p.title} print`}
+              className="w-full rounded-card border-0"
+              style={{ height: sheetHref ? "85vh" : height ? `${height}px` : "78vh" }}
+              onLoad={onLoad}
+            />
+          )}
+          {state === "loading" && (
+            <div className="pointer-events-none absolute inset-x-0 top-6 flex justify-center print:hidden" role="status">
+              <span className="inline-flex items-center gap-2 rounded-md bg-white/90 px-3 py-1.5 text-[13px] text-gray-700 shadow-sm">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading the print…
+              </span>
+            </div>
+          )}
+          {state === "failed" && (
+            <div className="absolute inset-x-0 top-6 flex justify-center print:hidden" role="alert">
+              <div className="flex items-center gap-3 rounded-md bg-white px-4 py-3 text-[13px] text-gray-800 shadow">
+                {failure ?? "The print did not load."}
+                <button type="button" className="po-btn-primary" onClick={() => retry(false)}>
+                  <RefreshCw className="h-4 w-4" aria-hidden /> Retry
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </>

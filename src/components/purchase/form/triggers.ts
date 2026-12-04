@@ -46,8 +46,10 @@ export function useTriggers(f: FormCtx) {
   ref.current = f;
   /** The supplier's tax withholding category, for Apply Tax Withholding Amount. */
   const supplierTds = useRef<string | null>(null);
+  /** Triggers still waiting on the server (see `fetching` below). */
+  const running = useRef(0);
 
-  return useMemo(() => {
+  const triggers = useMemo(() => {
     const now = () => ref.current;
     const party = () => {
       const { values: v, displays: d } = now();
@@ -403,4 +405,26 @@ export function useTriggers(f: FormCtx) {
       },
     };
   }, []);
+
+  // Each trigger counted while it waits on the server, so Save can tell (owner, 04-12-2026: the supplier changed
+  // from ABC to DEF, yet the print still showed ABC). A supplier picked sets the field at once and its address a
+  // moment later, when the fetch answers; saved in between, the PO kept DEF with ABC's address, which the sheets
+  // print as "To : ABC-Billing". Frappe's save waited for the form's calls to finish.
+  return useMemo(() => {
+    const counted = {} as Record<string, unknown>;
+    for (const [name, run] of Object.entries(triggers) as [string, (...args: unknown[]) => unknown][]) {
+      counted[name] = (...args: unknown[]) => {
+        const r = run(...args);
+        if (r instanceof Promise) {
+          running.current += 1;
+          const done = () => {
+            running.current -= 1;
+          };
+          void r.then(done, done);
+        }
+        return r;
+      };
+    }
+    return { ...(counted as typeof triggers), fetching: () => running.current > 0 };
+  }, [triggers]);
 }

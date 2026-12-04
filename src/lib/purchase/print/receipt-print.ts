@@ -236,12 +236,26 @@ export interface PrintViewOptions {
 /** The receipt's formats in the old print view's order (its default, QR Codes, first; then Standard). */
 export const RECEIPT_FORMAT_NAMES: readonly string[] = [RECEIPT_PRINT_FORMATS[0].name, "Standard", ...RECEIPT_PRINT_FORMATS.slice(1).map((f) => f.name)];
 
-/** The printed page: A4 with Print Settings' 15 mm margins, without the screen's grey gutter. */
+/**
+ * The printed page: A4 with Print Settings' 15 mm margins, without the screen's grey gutter.
+ *
+ * Of each side's 15 mm, 7 mm is page margin and 8 mm the page's own room, the content 180 mm wide in the middle
+ * (owner, 04-12-2026: "when printing, the right-side border is getting cut off … the complete document, including
+ * all borders, fits"). The formats are built on Bootstrap rows, whose -15px margins reach past the 180 mm they are
+ * laid out in: by 12 to 15px a side in most PO formats, 26 to 28px in PURCHASE ORDER TEMPLATE. A page margin cuts
+ * whatever reaches into it, so the boxes' right borders, the items table's last column and "FOR PACIFIC … LIMITED"
+ * were cut (on the old site's own PDFs too). In the 8 mm (30px) they print beside the content. Not scaled: the
+ * content is laid out in the same 180 mm as before, so it wraps, measures and sits on the sheet as it did.
+ *   The 7 mm stays margin for a page wider than the paper (Standard's long items table, a receipt format's long
+ * error text): Chrome lays it out wider and shrinks it into the margins, and without them it would reach the
+ * paper's edge, where a printer cannot print (3 to 5 mm). For the same reason the 8 mm is a margin of the content,
+ * not a fixed width: it shrinks with the page.
+ */
 const PAGE_PRINT = `
-@page { size: A4; margin: 15mm; }
+@page { size: A4; margin: 15mm 7mm; }
 @media print {
   .print-format-gutter { background: none; padding: 0; }
-  .print-format { max-width: none; min-height: 0; padding: 0; margin: 0; border-radius: 0; }
+  .print-format { max-width: none; min-height: 0; padding: 0; margin: 0 8mm; border-radius: 0; }
 }`;
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);

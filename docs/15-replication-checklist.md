@@ -120,3 +120,18 @@ State: ☐ not compared yet · ◐ compared, differences being built · ☑ equa
   the comparison and what it built are in docs/purchase/16-final-audit-buying.md, 16-final-audit-stock-masters.md and
   16-final-audit-stock-transactions.md (every section: present / built / not built and why), with 16-create-new-links.md,
   16-gstin-autofill.md and 16-notifications.md. The open items listed above are covered there.
+* 04-12-2026 — PO printing (owner: the print page often failed to load; a changed supplier still printed the old one;
+  the right border was cut on paper). **Paper**: the formats' Bootstrap rows reach 12–28px past the 180 mm they are laid
+  out in, and the 15 mm page margin cut them (the old site's own PDFs were cut the same way: "… PRIVATE LIMI"). Now 7 mm
+  page margin + 8 mm room each side (`print/receipt-print.ts` PAGE_PRINT): the content is laid out in the same 180 mm,
+  not scaled, and prints whole, as the screen preview shows it; checked with Chrome's print on all 12 PO and 6 receipt
+  formats (ink 7.9–202.3 mm on A4). **Old supplier**: the print reads the saved PO; Print now refuses a form with unsaved
+  changes, and Save waits for a supplier's fetched address (saved halfway, the PO kept the old supplier's address,
+  printed as "To : ABC-Billing"). **Loading**: the print frame is drawn once the page runs (a frame loaded before that was
+  never measured), asked afresh each time, retried once if empty or 20 s late, then a Retry; Print waits for it.
+  ⋯ › PDF downloads the server's sheet for the five formats that have one (docs/07).
+  **The sheet on paper** (owner, same day: "Use the PDF sheet"): in those five formats (PDF PO, Import PO, PO print
+  format, Purchase Order 2025, PURCHASE ORDER TEMPLATE) the print view shows the server's PDF sheet itself and Print
+  prints it, so paper, download and email are one sheet (ink 15.0–194.7 mm on A4, one page). It is fetched afresh
+  (no-store) and shown from memory; a refusal (cancelled PO) is said in its place; a browser that will not print a framed
+  PDF (Firefox) gets it in a new tab. The other seven formats print the HTML page as above (`PrintScreen` sheetFormats).
