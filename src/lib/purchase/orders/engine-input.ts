@@ -51,6 +51,12 @@ export function engineInput(v: OrderFormValues, m: EngineMasters): PurchaseOrder
         weightPerUnit: n(it.weightPerUnit),
         itemTaxTemplate: it.itemTaxTemplate || null,
         templateRates: tpl ? Object.values(tpl.rates) : null,
+        addonGst: it.addonGst
+          ? {
+              igst: n(it.addonGst.igst), igstAmt: n(it.addonGst.igstAmt), cgst: n(it.addonGst.cgst), cgstAmt: n(it.addonGst.cgstAmt),
+              sgst: n(it.addonGst.sgst), sgstAmt: n(it.addonGst.sgstAmt), basis: n(it.addonGst.basis),
+            }
+          : null,
         gstTreatment: null,
       };
     }),

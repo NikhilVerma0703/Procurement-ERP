@@ -75,7 +75,8 @@ function heading(s: PoSheet, logo: string | null): any {
     ],
   };
   const shipping = box(
-    { stack: [para(b(`To : ${jinja(s.shippingAddress)}`)), ...addressOrNone(s.shippingAddressDisplay).map((l) => para(l))] },
+    // Our own address: "From :" (owner, 1 Dec 2026: po-formats.ts).
+    { stack: [para(b(`From : ${jinja(s.shippingAddress)}`)), ...addressOrNone(s.shippingAddressDisplay).map((l) => para(l))] },
     { border: [0, 0, LINE, 0], padding: [3, 0, 0, 0] },
   );
   const payment = box(

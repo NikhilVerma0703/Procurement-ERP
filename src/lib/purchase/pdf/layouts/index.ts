@@ -8,8 +8,9 @@
 // Pure.
 import type { PoSheet } from "../sheet";
 import type { Measure } from "./css-table";
-import { importPoDocument, poPrintFormatDocument, purchaseOrder2025Document, purchaseOrderTemplateDocument } from "./lined";
+import { importPoDocument, poPrintFormatDocument, purchaseOrder2025Document } from "./lined";
 import { pdfPoDocument } from "./pdf-po";
+import { purchaseOrderTemplateDocument } from "./template";
 
 export interface SheetAssets {
   /** The logo as a data URL, or null when the file store has none. */

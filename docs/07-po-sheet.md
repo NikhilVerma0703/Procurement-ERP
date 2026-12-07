@@ -84,7 +84,11 @@ The captured PDFs were measured from their own drawing commands. wkhtmltopdf dre
   everything stacked:
   - PO NO stands above PO DATE, with the short upright line the half-width box left.
   - PAYMENT TERMS stands under the shipping address, not beside it.
-  - The suppliers received the stacked sheets, so that is what is drawn.
+  - The suppliers received the stacked sheets, so that is what is drawn on "Import PO", "PO print format" and
+    "Purchase Order 2025". "PURCHASE ORDER TEMPLATE" is drawn as its HTML lays it out instead (§4, 07-12-2026).
+- **Our own address** (the shipping block) prints under **"From :"** on every sheet, the supplier's under "To :"
+  (owner, 1 Dec 2026, as the HTML formats already did; the old sheets said "To :" for both). `check-sheets.ts`
+  accepts "From" as the one word the old PDFs lack.
 - **Pages.** Ten items to a page, with the heading box and column heads on every page, as the templates did. A PO
   without items still gets one page. The closing part follows the last items.
 - **Font.** The old sheets were set in Open Sans. These use Roboto, the Main ERP's PDF font (pdfmake's own). Its bold is
@@ -103,14 +107,27 @@ address.
 | **Import PO** (29-05-2024) | Lined; "SHIPPING METHOD :" + the PO's mode of transport | Item **name**; figures right-aligned (DIS % left, as in the template) | FOR … / AUTHORISED SIGNATORY; "This is an electronically generated report, hence does not require a signature" |
 | **PO print format** (04-09-2025) | Lined; MODE OF TRANSPORT, SHIPMENT TYPE, PURPOSE | Item name | REQUESTED BY / PREPARED BY / APPROVED BY down the page; the factory address usually lands on a second page, as it did |
 | **Purchase Order 2025** (04-09-2025) | Lined; "Mode of Transport", "Shipment Type" | Item name | FOR … / AUTHORISED SIGNATORY |
-| **PURCHASE ORDER TEMPLATE** (05-09-2025) | Lined; MODE OF TRANSPORT and PURPOSE, then SHIPMENT TYPE; the shipping row inside the same box | Item name | Full-width tax rows; totals, "TERMS & CONDITIONS:" notes and REMARKS in a box; three signature boxes; footer with "LIMITED" spelled right |
+| **PURCHASE ORDER TEMPLATE** (05-09-2025; redrawn 07-12-2026) | One closed grid (`template.ts`): supplier · PO NO \| PO DATE, CURRENCY \| DELIVERY DATE, MODE OF TRANSPORT \| PURPOSE, SHIPMENT TYPE, DELIVERY TERM; "From :" our address · PAYMENT TERMS beside it | Item name; the table shares the box's bottom rule | Tax rows full width (beside the Cost Overheads when both print); totals in two halves and four "TERMS & CONDITIONS:" notes in a box, no REMARKS; three signature boxes joined under it; FOR … / AUTHORISED SIGNATORY at the bottom right; footer with "LIMITED" spelled right |
+
+**PURCHASE ORDER TEMPLATE, 07-12-2026 (owner).** Until 04-12-2026 the print view showed this format as an HTML page,
+and Chrome laid it out as the template means it: the order details as a grid, PAYMENT TERMS beside our address, the
+totals in two halves, the signatory on the right. Its Bootstrap rows ran past the box, so the right border was cut on
+paper. From 04-12 the print view showed this PDF sheet, then a copy of the old site's wkhtmltopdf output: the grid's
+right-hand column (PO DATE, DELIVERY DATE, PURPOSE) fell under the left one, leaving short stray rules and no right
+side. The owner: "the entire right-side border gets cut off … restore the previous correct professional layout". So the
+sheet is now the template's own layout inside the A4 page's 15 mm margins, every rule closed: the heading is one
+three-column table (the supplier's cell spans the details' rows; the spans leave no stray rules), the items table
+starts on the box's bottom rule (`ItemsOptions.overlap`), and the totals box and the signature boxes share a rule. The
+owner's final corrections the same day: the signatory block at the bottom right under APPROVED BY (not centred), no
+REMARKS, and the notes without "1. PLEASE REFER TO ANNEXURE …", the other four numbered 1–4. Values print as before;
+the words match the old 02510 PDF but for the year in its number, "From", the first note and REMARKS.
 
 ## 5. Old quirks kept, old defects not copied
 
 **Kept, because they printed that way:**
 - **TAXABLE VALUES** is the amount minus the discount *percentage*.
 - **"PDF PO" fixed text.** It always prints "SHIPPING METHOD : BY ROAD" and "Delivery Terms : DAP".
-- **REMARKS** prints the PO's status.
+- **REMARKS** prints the PO's status (not on PURCHASE ORDER TEMPLATE since 07-12-2026, owner).
 - **Typos.** The footer's "lIMITED", and the spacing in "SHIPPING METHOD :Ship" and "IN WORDS : …".
 - **Template text.** Each layout keeps its own capitals and punctuation.
 
@@ -120,7 +137,7 @@ address.
 - **"FOR PACIFIC … LIMITED" in "PDF PO".** The old PDF right-aligned it past the page margin, which cut off its end.
   Here it ends at the margin.
 - **The TEMPLATE's PAYMENT TERMS.** The old PDF shifted it left past the margin ("YMENT TERMS:"). Here it prints in
-  full, under the shipping address.
+  full, beside our address (since 07-12-2026; under it before).
 - **The items table's right border.** The old PDF drew it 0.75pt past the margin, so it was cut off. Here it is drawn.
 
 ## 6. Checking against the old PDFs

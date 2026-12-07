@@ -72,6 +72,12 @@ The old form filled these columns in the browser, 2 seconds after an item, qty o
 other way were never filled. Rows edited within those 2 seconds kept old amounts. The replica computes the columns on
 every save (§6, D4).
 
+Since 07-12-2026 (owner) the columns can be typed on a draft, and **typed columns are charged**: each typed % is the
+row's own rate on the tax rows of its GST type (passed to the totals step as the row's `item_tax_rate`, as an Item Tax
+Template's rate would be), and each typed amount is the row's tax on the On Net Total rows of that type while the row
+amount is the one it was typed for (`typedTaxAmounts`). No PO the old site saved has typed columns, so the golden
+check is unchanged. Rules and checks: docs/06 §2 ("Typed on a draft").
+
 ## 4. How the old site's code changed
 
 The old site's patch log shows four app versions:

@@ -1207,6 +1207,8 @@ model PurchaseOrderItem {
   cgstAmt Decimal @default(0) @map("cgst_amt") @db.Decimal(21, 9)
   igst    Decimal @default(0) @db.Decimal(21, 9)
   igstAmt Decimal @default(0) @map("igst_amt") @db.Decimal(21, 9)
+  /// Those six typed on the form (07-12-2026), not worked out from the Item Tax Template (calc/addon.ts).
+  addonGstTyped Boolean @default(false) @map("addon_gst_typed")
 
   warehouseId       String? @map("warehouse_id")
   fromWarehouse     String? @map("from_warehouse")

@@ -1,15 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // The heading box of the 2024–2025 layouts ("Import PO", "PO print format",
-// "Purchase Order 2025", "PURCHASE ORDER TEMPLATE"): the order details as
-// lines with a rule under each pair, instead of "PDF PO"'s grid.
+// "Purchase Order 2025"): the order details as lines with a rule under each
+// pair, instead of "PDF PO"'s grid. ("PURCHASE ORDER TEMPLATE" draws its own
+// grid since 07-12-2026: template.ts.)
 //
 // Their templates laid these out with flexbox, which wkhtmltopdf's WebKit did
 // not know, so on the printed sheets everything stacked: PO NO above PO DATE
 // (with the short upright line the half-width box left beside PO NO),
 // CURRENCY above DELIVERY DATE, and PAYMENT TERMS under the shipping address
 // instead of beside it. That stacked sheet is what suppliers received, and it
-// is what is drawn here, except that the browser cut the TEMPLATE's PAYMENT
-// TERMS off at the left edge; it prints in full here. Pure.
+// is what is drawn here. Our own address prints under "From :" (owner, 1 Dec
+// 2026: po-formats.ts). Pure.
 import { dmy, jinja } from "../pyfmt";
 import type { PoSheet } from "../sheet";
 import { addressOrNone, b, box, bullets, LINE, logoAndTitle, para, scheduleItems, termsNodes } from "./parts";
@@ -38,31 +39,9 @@ function barred(text: string): any {
 /** One `.abc` block: 2px in, a rule under it. */
 export const ruled = (rows: any[]) => box({ stack: rows }, { border: [0, 0, 0, LINE], padding: [1.5, 0, 0, 0] });
 
-/** "MODE OF TRANSPORT" in a half-width padded box with its upright rule (the TEMPLATE's flex child). */
-export function paddedBarred(text: string): any {
-  return {
-    table: { widths: [126 - 3 - LINE, "*"], body: [[para(b(text)), { text: "" }]] },
-    layout: {
-      hLineWidth: () => 0,
-      vLineWidth: (i: number) => (i === 1 ? LINE : 0),
-      vLineColor: black,
-      paddingLeft: (i: number) => (i === 0 ? 1.5 : 0),
-      paddingRight: (i: number) => (i === 0 ? 1.5 : 0),
-      paddingTop: () => 1.5,
-      paddingBottom: () => 1.5,
-    },
-  };
-}
-
 export interface LinedHeadingOptions {
   /** What each layout printed between DELIVERY DATE and DELIVERY TERM. */
   transport: any[];
-  /**
-   * The TEMPLATE's box: an unclosed `<div>` put the shipping row inside the order-details box
-   * (no rule between, a double line at the bottom), the delivery term keeps 20px under it, and
-   * the shipping address sits 18px in.
-   */
-  template?: boolean;
 }
 
 export function linedHeading(s: PoSheet, logo: string | null, o: LinedHeadingOptions): any {
@@ -78,18 +57,18 @@ export function linedHeading(s: PoSheet, logo: string | null, o: LinedHeadingOpt
       ...o.transport,
       {
         stack: [para(b("DELIVERY TERM :")), bullets([jinja(s.tcName), { stack: termsNodes(s.terms) }])],
-        margin: [1.5, 1.5, 1.5, 1.5 + (o.template ? 15 : 0)],
+        margin: [1.5, 1.5, 1.5, 1.5],
       },
     ],
   };
   const shipping = {
     stack: [
-      para(b(`To : ${jinja(s.shippingAddress)}`)),
+      para(b(`From : ${jinja(s.shippingAddress)}`)),
       ...addressOrNone(s.shippingAddressDisplay).map((l) => para(l)),
       para([b("PAYMENT TERMS:"), ` ${jinja(s.paymentTermsTemplate)}`]),
       ...(s.schedule.length ? [bullets(scheduleItems(s))] : []),
     ],
-    margin: [o.template ? 4.5 : 3, 0, 0, 0],
+    margin: [3, 0, 0, 0],
   };
   return {
     table: {
@@ -99,15 +78,15 @@ export function linedHeading(s: PoSheet, logo: string | null, o: LinedHeadingOpt
       body: [[logoAndTitle(logo)], [{ columns: [supplier, order], columnGap: 0 }], [shipping]],
     },
     layout: {
-      hLineWidth: (i: number) => (o.template ? [LINE, LINE, 0, 2 * LINE][i] : LINE),
+      hLineWidth: () => LINE,
       vLineWidth: () => LINE,
       hLineColor: black,
       vLineColor: black,
       paddingLeft: () => 0,
       paddingRight: () => 0,
       // The shipping row started 2.25pt above the rule (the row's margin-top: -18px against the
-      // floats); on the TEMPLATE, 13.5pt into the delivery term's 20px margin.
-      paddingTop: (i: number) => (i === 2 ? (o.template ? -13.5 : -2.25) : 0),
+      // floats).
+      paddingTop: (i: number) => (i === 2 ? -2.25 : 0),
       paddingBottom: () => 0,
     },
   };

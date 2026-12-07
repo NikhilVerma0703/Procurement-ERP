@@ -9,7 +9,8 @@ import { calculatePurchaseOrder, type PurchaseOrderCalcResult } from "@/lib/purc
 import type { CurrencyDisplay } from "@/lib/purchase/format";
 import { engineInput } from "@/lib/purchase/orders/engine-input";
 import type { FormDisplays, FormMasters, OrderDoc, RowInfo } from "@/lib/purchase/orders/form-load";
-import type { ItemRowValues, OrderFormValues, OverheadRowValues, ScheduleRowValues, TaxRowValues } from "@/lib/purchase/orders/form-schema";
+import { itemRowPatch, type ItemRowValues, type OrderFormValues, type OverheadRowValues, type ScheduleRowValues, type TaxRowValues } from "@/lib/purchase/orders/form-schema";
+import { taxRatesForTypedGst } from "@/lib/purchase/orders/typed-gst";
 import type { PoAction } from "@/lib/purchase/orders/workflow";
 
 export interface Tables {
@@ -64,6 +65,7 @@ export function useFormState(doc: OrderDoc, masters: FormMasters, allowed: Set<P
   const [rowInfo, setRowInfoState] = useState<RowInfo[]>(doc.rowInfo.length ? doc.rowInfo : doc.values.items.map(blankInfo));
   const [errors, setErrorsState] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
+  const gstAccountTypes = masters.engine.gstAccountTypes;
 
   const touch = useCallback((keys: string[]) => {
     setDirty(true);
@@ -91,11 +93,19 @@ export function useFormState(doc: OrderDoc, masters: FormMasters, allowed: Set<P
     setValues((v) => {
       const list = [...((v[table] ?? []) as Tables[T][])];
       if (!list[index]) return v;
-      list[index] = { ...list[index], ...row };
+      // A new item drops the HSN and GST columns typed on the row; a new Item Tax Template, the GST columns.
+      const change = table === "items" ? (itemRowPatch(list[index] as ItemRowValues, row as Partial<ItemRowValues>) as Partial<Tables[T]>) : row;
+      list[index] = { ...list[index], ...change };
+      // GST typed on the items: the tax rows' Tax Rate follows when every item has the same one (typed-gst.ts).
+      if (table === "items" && "addonGst" in change) {
+        const taxes = v.taxes ?? [];
+        const synced = taxRatesForTypedGst(list as ItemRowValues[], taxes, gstAccountTypes);
+        if (synced !== taxes) return { ...v, items: list as ItemRowValues[], taxes: synced };
+      }
       return { ...v, [table]: list };
     });
     touch(Object.keys(row).map((k) => `${table}.${index}.${k}`));
-  }, [touch]);
+  }, [touch, gstAccountTypes]);
 
   const addRow = useCallback(<T extends TableKey>(table: T, row: Tables[T], at?: number) => {
     setValues((v) => {

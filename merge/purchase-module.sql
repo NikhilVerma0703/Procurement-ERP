@@ -13,7 +13,7 @@
 --
 -- WHAT.
 --   "Role" gains 'PURCHASE' (ADD VALUE IF NOT EXISTS, before BEGIN — see below).
---   9 enum types, 89 tables, 1604 columns, 166 indexes, 146 foreign keys, all
+--   9 enum types, 89 tables, 1605 columns, 166 indexes, 146 foreign keys, all
 --   named purchase_*. The tables are the module's final shape (its migrations through
 --   20261118204039_item_variants_and_hsn), less the standalone sign-in (purchase_logins), which
 --   the ERP's users and roles replace.
@@ -71,7 +71,7 @@
 --     -- 89
 --   SELECT count(*) FROM information_schema.columns
 --    WHERE table_schema = current_schema() AND table_name LIKE 'purchase\_%';
---     -- 1604
+--     -- 1605
 --   SELECT count(*) FROM pg_indexes
 --    WHERE schemaname = current_schema() AND tablename LIKE 'purchase\_%' AND indexname NOT LIKE '%\_pkey';
 --     -- 166
@@ -1117,6 +1117,7 @@ CREATE TABLE IF NOT EXISTS "purchase_order_items" (
     "cgst_amt" DECIMAL(21,9) NOT NULL DEFAULT 0,
     "igst" DECIMAL(21,9) NOT NULL DEFAULT 0,
     "igst_amt" DECIMAL(21,9) NOT NULL DEFAULT 0,
+    "addon_gst_typed" BOOLEAN NOT NULL DEFAULT false,
     "warehouse_id" TEXT,
     "from_warehouse" TEXT,
     "actual_qty" DECIMAL(21,9) NOT NULL DEFAULT 0,

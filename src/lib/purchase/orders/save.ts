@@ -50,6 +50,7 @@ import { db } from "../server/db";
 import { engineInput, type EngineMasters } from "./engine-input";
 import { fieldErrorsOf, orderFormSchema, type ActionResult, type OrderFormData } from "./form-schema";
 import { derivePlaceOfSupply, gstApplies, gstIssue, type GstContext } from "./gst-rules";
+import { typedGstIssues } from "./typed-gst";
 import { ADD_DEDUCT_KEYS, CHARGE_TYPE_KEYS, DISCOUNT_ON_KEYS, MARGIN_TYPE_KEYS, TAX_CATEGORY_KEYS } from "./labels";
 import { currencyDisplay, orderRecord } from "./load";
 import { currencies, gstAccountTypes, itemTaxTemplates, paymentTerms } from "./masters";
@@ -347,7 +348,7 @@ function itemRows(d: OrderFormData, r: Ok, c: PurchaseOrderCalcResult, rows: Kep
       description: row.description || row.itemName,
       image: item.image,
       brand: item.brand,
-      gstHsnCode: item.gstHsnCode,
+      gstHsnCode: row.gstHsnCode || item.gstHsnCode,
       isIneligibleForItc: item.isIneligibleForItc,
       scheduleDate: day(row.scheduleDate),
       expectedDeliveryDate: day(row.expectedDeliveryDate),
@@ -395,6 +396,8 @@ function itemRows(d: OrderFormData, r: Ok, c: PurchaseOrderCalcResult, rows: Kep
       cgstAmt: dec(calc.cgstAmt),
       igst: dec(calc.igst),
       igstAmt: dec(calc.igstAmt),
+      // Typed on the form (the engine kept them, or worked the amounts out for a new row amount).
+      addonGstTyped: Boolean(row.addonGst),
       warehouseId: (row.warehouse ? r.warehouseBy.get(row.warehouse)?.id : undefined) ?? (item.isStockItem ? r.stockDefault?.id : undefined) ?? null,
       expenseAccountId: row.expenseAccount ? (r.accountBy.get(row.expenseAccount)?.id ?? null) : null,
       costCenterId: row.costCenter ? r.costCenterBy.get(row.costCenter)!.id : null,
@@ -524,6 +527,9 @@ export async function prepareOrder(values: unknown): Promise<{ ok: true; value: 
   const mrIssue = await materialRequestRowRefusal(db, data.items);
   if (mrIssue) return { ok: false, error: mrIssue };
   const masters = await engineMasters(resolved.company.defaultCurrency ?? "INR");
+  // GST typed on an item row must have a tax row of its type to be charged on (typed-gst.ts).
+  const [typed] = typedGstIssues(data.items, data.taxes, masters.gstAccountTypes);
+  if (typed) return { ok: false, error: typed.message, fieldErrors: { [typed.key]: typed.message } };
   const calc = calculatePurchaseOrder(engineInput(data, masters));
   // AccountsController.validate: validate_value("base_grand_total", ">=", 0).
   if (calc.baseGrandTotal < 0) return { ok: false, error: "Incorrect value: Grand Total (Company Currency) must be >= 0" };

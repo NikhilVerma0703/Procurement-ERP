@@ -135,3 +135,17 @@ State: ☐ not compared yet · ◐ compared, differences being built · ☑ equa
   prints it, so paper, download and email are one sheet (ink 15.0–194.7 mm on A4, one page). It is fetched afresh
   (no-store) and shown from memory; a refusal (cancelled PO) is said in its place; a browser that will not print a framed
   PDF (Firefox) gets it in a new tab. The other seven formats print the HTML page as above (`PrintScreen` sheetFormats).
+* 07-12-2026 — **PURCHASE ORDER TEMPLATE on paper and the PO's typed fields** (owner: "the entire right-side border
+  gets cut off … restore the previous correct professional layout"; "SGST %, CGST %, IGST % … cannot be edited").
+  **The sheet** (`pdf/layouts/template.ts`, docs/07 §4): the 04-12 switch to the PDF sheet showed this format as the old
+  wkhtmltopdf sheet, whose order-details grid lost its right-hand column. It is now drawn as the template lays it out
+  (the Chrome page the print view showed before 04-12), every rule closed inside A4's 15 mm margins, one page for
+  02510 as before. Owner's corrections the same day: FOR PACIFIC … / AUTHORISED SIGNATORY at the bottom right, no
+  REMARKS, four notes (the "REFER TO ANNEXURE" one left out). Our address prints "From :" on all five sheets (owner,
+  1 Dec). **The form** (docs/06 §2): the add-on's six GST columns, HSN/SAC, a tax row's Amount (it makes the row Actual)
+  and Service Price can be typed on a draft; saved, printed, and kept by the server's own recalculation. Schema: one
+  column, `purchase_order_items.addon_gst_typed` (migration 20261207100000; Main ERP `scripts/0185-…`, not run).
+  Later the same day (owner: the edited CGST, SGST, IGST must be reflected "in the Purchase Taxes and Charges table, tax
+  amounts, and final PO totals"): a typed GST is charged on the tax rows of its type, so the taxes, totals, GST details
+  and the PDF follow; a typed GST with no tax row of its type is refused; a rate every item shares becomes the rows'
+  Tax Rate (docs/06 §2). Golden check unchanged.

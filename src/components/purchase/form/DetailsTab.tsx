@@ -9,7 +9,7 @@
 // Confirmation No are left out (unused in 2.5 years, plan §5).
 import { useState } from "react";
 import { formatCurrency, formatNumber } from "@/lib/purchase/format";
-import { CHARGE_TYPES } from "@/lib/purchase/orders/form-schema";
+import { CHARGE_TYPES, taxAmountPatch } from "@/lib/purchase/orders/form-schema";
 import { MODES_OF_TRANSPORT, PURPOSES, SHIPMENT_TYPES } from "@/lib/purchase/orders/options";
 import { emptyItemRow, emptyOverheadRow, emptyTaxRow } from "./rows";
 import { useForm } from "./context";
@@ -195,8 +195,9 @@ export function DetailsTab({ t }: { t: Triggers }) {
               { key: "account", label: "Account Head", required: true, width: "min-w-[220px]", cell: (row, i) => <LinkInput type="taxAccount" params={{ company: v.company }} value={row.accountHead} onChange={(x) => t.taxAccount(i, x)} disabled={!ed} error={e[`taxes.${i}.accountHead`]} /> },
               {
                 key: "amount", label: `Amount ${cur}`, align: "right", width: "w-40", cell: (row, i) =>
-                  row.chargeType === "Actual" && ed ? (
-                    <NumberInput value={row.taxAmount} trim={false} onChange={(x) => f.setRow("taxes", i, { taxAmount: x })} />
+                  // Typed on any row; on one that is not Actual, typing makes it Actual (taxAmountPatch).
+                  ed ? (
+                    <NumberInput value={row.chargeType === "Actual" ? row.taxAmount : (fig?.taxes[i]?.taxAmount ?? 0)} trim={false} onChange={(x) => f.setRow("taxes", i, taxAmountPatch(row, x))} />
                   ) : (
                     <div className="px-2 py-1 text-right text-gray-900">{m(fig?.taxes[i]?.taxAmount)}</div>
                   ),

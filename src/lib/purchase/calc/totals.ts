@@ -33,6 +33,13 @@ export interface TotalsItemInput {
   itemTaxRate: Record<string, number>;
   applyTds: boolean;
   weightPerUnit: number;
+  /**
+   * GST amounts typed on the row (the add-on's columns; owner, 07-12-2026), account name → amount:
+   * the row's tax on an On Net Total row of that account in place of rate × net amount, while the
+   * row's amount is still `basis` and no discount is spread over it (then its typed rate applies).
+   * Absent on every PO the old site saved.
+   */
+  typedTaxAmounts?: { basis: number; amounts: Record<string, number> } | null;
 }
 
 export interface TotalsTaxInput {
@@ -505,7 +512,7 @@ class PurchaseOrderTotals {
         break;
       }
       case "On Net Total":
-        current = (rate / 100.0) * item.netAmount;
+        current = this.typedTaxAmount(item, tax) ?? (rate / 100.0) * item.netAmount;
         break;
       case "On Previous Row Amount":
         current = (rate / 100.0) * this.refRow(tax).taxAmountForCurrentItem;
@@ -524,6 +531,15 @@ class PurchaseOrderTotals {
     if (prev) amount += prev[1];
     tax.itemWiseTaxDetail.set(key, [rate, flt(amount)]);
     return current;
+  }
+
+  /** The GST amount typed on the row for this tax row's account (TotalsItemInput.typedTaxAmounts), while it applies. */
+  private typedTaxAmount(item: TotalsItem, tax: WorkTax): number | null {
+    const typed = item.typedTaxAmounts;
+    if (!typed || cint(Number(tax.includedInPrintRate)) || !Object.prototype.hasOwnProperty.call(typed.amounts, tax.accountHead)) return null;
+    const amount = flt(item.amount, this.c);
+    if (flt(typed.basis, this.c) !== amount || flt(item.netAmount, this.c) !== amount) return null;
+    return typed.amounts[tax.accountHead];
   }
 
   private adjustGrandTotalForInclusiveTax() {

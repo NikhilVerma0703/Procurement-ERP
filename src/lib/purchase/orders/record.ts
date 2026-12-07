@@ -109,6 +109,11 @@ export function orderFormValues(o: OrderRecord): OrderFormValues {
       weightPerUnit: n(i.weightPerUnit),
       materialRequest: i.materialRequest ?? null,
       materialRequestItem: i.materialRequestItem ?? null,
+      gstHsnCode: i.gstHsnCode ?? null,
+      // Typed GST columns come back as typed, for the amount they were saved with.
+      addonGst: i.addonGstTyped
+        ? { igst: n(i.igst), igstAmt: n(i.igstAmt), cgst: n(i.cgst), cgstAmt: n(i.cgstAmt), sgst: n(i.sgst), sgstAmt: n(i.sgstAmt), basis: n(i.amount) }
+        : null,
     })),
     costOverheads: o.costOverheads.map((c) => ({
       id: c.id,

@@ -10,7 +10,7 @@
 //
 // Pure: inputs in, figures out. Masters (currencies, account → GST type, templates) are passed
 // in. The rules and the old site's defects it does not repeat: docs/04-calculation-engine.md.
-import { addonGstColumns, type AddonGstColumns } from "./addon";
+import { addonGstColumns, typedAddonGst, typedGstCharges, type AddonGstColumns, type TypedAddonGst } from "./addon";
 import { itemGstDetails, itemGstTreatments, taxableValues, type ItemGstDetail } from "./gst";
 import { scheduleAmounts, type ScheduleAmounts } from "./schedule";
 import { calculateTotals, sumCharges, type OldSiteMode, type TotalsItem, type TotalsItemInput, type TotalsResult, type TotalsTax, type TotalsTaxInput, type ApplyDiscountOn } from "./totals";
@@ -36,6 +36,11 @@ export interface PurchaseOrderCalcInput {
     itemTaxTemplate: string | null;
     /** Rates of that template (for the add-on's GST columns); null when the row has none. */
     templateRates: readonly number[] | null;
+    /**
+     * The add-on's GST columns typed on the row (07-12-2026): printed, and charged on the tax rows
+     * of their GST type (addon.ts typedGstCharges). Null or absent: from the template, print only.
+     */
+    addonGst?: TypedAddonGst | null;
     gstTreatment: string | null;
   })[];
   taxes: (TotalsTaxInput & { gstTaxType: string | null })[];
@@ -79,7 +84,7 @@ export function calculatePurchaseOrder(input: PurchaseOrderCalcInput): PurchaseO
     additionalDiscountPercentage: input.additionalDiscountPercentage,
     discountAmount: input.discountAmount,
     disableRoundedTotal: input.disableRoundedTotal,
-    items: input.items,
+    items: input.items.map((it) => (it.addonGst ? { ...it, ...typedGstCharges(it.addonGst, it.itemTaxRate, input.taxes) } : it)),
     taxes: input.taxes,
     costOverheadCharges: input.costOverheadCharges,
     precision,
@@ -113,7 +118,9 @@ export function calculatePurchaseOrder(input: PurchaseOrderCalcInput): PurchaseO
     taxes,
     items: totals.items.map((it, i) => ({
       ...it,
-      ...addonGstColumns(it.amount, input.items[i].templateRates, input.taxCategory, precision),
+      ...(input.items[i].addonGst
+        ? typedAddonGst(it.amount, input.items[i].addonGst!, precision)
+        : addonGstColumns(it.amount, input.items[i].templateRates, input.taxCategory, precision)),
       itemTaxTemplate: input.items[i].itemTaxTemplate,
       taxableValue: taxable[i],
       gst: details[i],

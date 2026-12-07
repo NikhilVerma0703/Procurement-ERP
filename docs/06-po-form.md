@@ -129,6 +129,57 @@ On the 19-11-2026 backup: 548 drafts, **538 pass**, and the same 10 are refused.
     the account's charges, matching the 258 historical rows (for example 18% of 274 = 49.32).
 - **Empty rows.** Rows left empty are dropped before a save, as Frappe did.
 
+**Typed on a draft (owner, 07-12-2026: "Enable editing for all these fields … Save the updated values correctly and
+reflect them in the final PO PDF"):**
+- **The add-on's GST columns** (item row › Tax And Charges: SGST %, CGST %, IGST %, SGST Amt, CGST Amt, IGST Amt).
+  Plain fields on the old site; here they were worked out from the row's Item Tax Template on every save, so a row
+  without a template (PUR-ORD/26-27/02602's "white waste") always printed 0.0. Now:
+  - Until one is typed they are worked out from the template, as before (`calc/addon.ts` addonGstColumns).
+  - Typing a rate also works out its amount (row amount × rate); a typed amount stands as typed (`typeAddonGst`).
+    The row's six are then kept as typed (`addonGst` on the row; `addon_gst_typed` on the stored line), with the row
+    amount they were typed for.
+  - The engine keeps them while the row amount is that one. When the amount changes (a quantity or rate typed later,
+    Update Items), the typed rates stay and each amount is worked out again (`typedAddonGst`). The server does this
+    itself; it never stores the browser's numbers.
+  - Choosing another item or Item Tax Template (a new Tax Category re-picks it) works them out from the template
+    again (`itemRowPatch`).
+  - Until typed they are print columns only, as on the old site. **Once typed they are charged** (owner, 07-12-2026:
+    the edited CGST, SGST, IGST "must be reflected everywhere … especially in the Purchase Taxes and Charges table,
+    tax amounts, and final PO totals"; `calc/addon.ts` typedGstCharges, `orders/typed-gst.ts`):
+    - Each typed % is the item's own rate on the tax rows of its GST type (CGST rows, SGST rows, IGST rows; a
+      reverse-charge row with its sign), as ERPNext takes an Item Tax Template's rate (`item_tax_rate`). The rows'
+      amounts, Taxes and Charges, Grand Total, Rounded Total, In Words, the payment schedule, the item's GST Details,
+      Tax Breakup and GST Breakup all follow; the server works them out itself on save.
+    - Each typed amount is the item's tax on the On Net Total rows of its type (`typedTaxAmounts` in `calc/totals.ts`),
+      while the row amount is the one it was typed for and no discount is spread over it; otherwise its rate applies.
+    - Typing starts from what the tax rows charge the row now (`chargedAddonGst`), so a column left alone keeps
+      charging what it charged: a row printing 0 for want of a template (the "white waste" row) is still charged the
+      rows' 9 %, and typing CGST 12 there leaves SGST at 9 until it is typed too.
+    - A typed GST with no tax row of its type (IGST on a PO whose rows are CGST and SGST) is refused on save, and
+      shown in red in the row form as it is typed: "Row #1: IGST 5% is typed, but Purchase Taxes and Charges has no
+      IGST row to charge it on. Add the IGST row, or set IGST to 0."
+    - When every item has the same typed rate of a type, the tax rows of that type show it as their Tax Rate (the form
+      sets it; no amount changes, since each item is charged at its own rate). Otherwise a row keeps its rate, and
+      the row form says items with typed GST are charged at that rate. An Actual row keeps the amount typed on it
+      (India Compliance's ₹1 check then compares it with the items' typed rates).
+    - POs never typed calculate exactly as before: the golden check is unchanged (3,232 POs, 0 unexplained).
+  - The PO sheets print them.
+- **HSN/SAC** on the item row: fetched from the item and changeable, as the old field was. Emptied, or another item
+  chosen, it is the item's again. The sheets print it.
+- **A tax row's Amount**, in the row form and the taxes table. ERPNext takes a typed amount only on an Actual row, so
+  typing one on any other row makes it Actual, keeping its rate (`taxAmountPatch`; the form says so). India
+  Compliance's check still applies on save: a GST row's amount more than ₹1 per item off its rate is refused with its
+  message ("… Try setting the Charge Type to On Net Total").
+- **Service Price** on a tax row: a plain field on the old site, editable here too.
+
+`tests/purchase/po-edit-gst.test.ts` covers these rules. Checked on PUR-ORD/26-27/02466 against the local database
+(saved, read back, saved again, printed, rolled back): the typed values come back, a second save changes nothing, a
+doubled quantity keeps the typed IGST % with its amount worked out again, and the PDF prints them. Checked again in
+the app on 07-12-2026 (a duplicate of 02466, six items, CGST and SGST rows at 9 %): CGST 12 / SGST 12 typed on row 1
+(₹1,982.96) took each tax row from 10,805.684 to 10,865.172 and the Grand Total from 141,674.518 to 141,793.494;
+IGST 5 typed there was refused; after Save and a reload the form, the stored PO and the PURCHASE ORDER TEMPLATE PDF
+all showed the same figures. On a one-item PO the two rows' Tax Rate went to 12 with the items.
+
 ## 3. Workflow and buttons
 
 The old workflow (`po_setup.json`) and ERPNext's form buttons (`purchase_order.js`, Frappe's toolbar) decide what each

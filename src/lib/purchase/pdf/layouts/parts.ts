@@ -156,6 +156,12 @@ export interface ItemsOptions {
   product: "itemCode" | "itemName";
   /** "Import PO" right-aligned the figures. */
   figuresRight?: boolean;
+  /**
+   * How far the items table starts above the end of the heading box: 3pt on the old sheets (its
+   * grey heading row covers the box's bottom line); one line on the TEMPLATE, whose table and
+   * box share that line (template.ts).
+   */
+  overlap?: number;
 }
 
 /** An item row's printed texts, column by column (TAXABLE VALUES is the amount minus the discount %, as printed). */
@@ -247,7 +253,7 @@ export function itemPages(s: PoSheet, heading: () => any, measure: Measure, o: I
   // against the two <br>s before it); its grey heading row covers the box's bottom line.
   return tenPerPage(s.items).flatMap((rows, i) => [
     { ...heading(), ...(i > 0 ? { pageBreak: "before" } : {}) },
-    { ...itemsTable(rows, widths, measure, o), margin: [0, -3, 0, 0] },
+    { ...itemsTable(rows, widths, measure, o), margin: [0, -(o.overlap ?? 3), 0, 0] },
   ]);
 }
 

@@ -80,9 +80,8 @@ function sheet(o: Partial<PoSheet> = {}): PoSheet {
   };
 }
 
-/** Every text a layout puts on the page, in order. */
-function texts(layout: PoLayout, s: PoSheet): string[] {
-  const doc = PO_LAYOUTS[layout](s, { logo: null, measure }) as { content: unknown[] };
+/** Every text in a pdfmake node, in order. */
+function textsOf(root: unknown): string[] {
   const out: string[] = [];
   const walk = (n: unknown): void => {
     if (typeof n === "string") out.push(n);
@@ -92,8 +91,14 @@ function texts(layout: PoLayout, s: PoSheet): string[] {
       for (const k of ["text", "stack", "columns", "ul", "table", "body"]) if (k in node) walk(node[k]);
     }
   };
-  walk(doc.content);
+  walk(root);
   return out;
+}
+
+/** Every text a layout puts on the page, in order. */
+function texts(layout: PoLayout, s: PoSheet): string[] {
+  const doc = PO_LAYOUTS[layout](s, { logo: null, measure }) as { content: unknown[] };
+  return textsOf(doc.content);
 }
 const printed = (layout: PoLayout, s: PoSheet) => texts(layout, s).join("\n");
 
@@ -260,8 +265,57 @@ describe("the layouts", () => {
     const tpl = printed("PURCHASE ORDER TEMPLATE", s);
     expect(tpl).toContain("TERMS & CONDITIONS:");
     expect(tpl).toContain("AND TERMS & CONDITIONS MENTIONED");
+    // Four notes, numbered 1–4, and no REMARKS (owner, 07-12-2026).
+    expect(tpl).not.toContain("PLEASE REFER TO ANNEXURE");
+    expect(tpl).not.toContain("REMARKS");
+    expect(tpl).toContain("1. PLEASE EXECUTE THIS ORDER");
+    expect(tpl).toContain("4. PLEASE ENSURE TO SEND INVOICE");
+    expect(tpl).not.toContain("5. PLEASE");
     expect(tpl).toContain("PACIFIC ENGINEERED SURFACES PRIVATE LIMITED");
     expect(tpl).not.toContain("lIMITED");
+  });
+
+  it("our own address prints under From :, the supplier's under To : (owner, 1 Dec 2026)", () => {
+    for (const layout of Object.keys(PO_LAYOUTS) as PoLayout[]) {
+      const t = printed(layout, sheet());
+      expect(t).toContain("To : Sample Minerals-Billing");
+      expect(t).toContain("From : Sample Works-Billing");
+      expect(t).not.toContain("To : Sample Works-Billing");
+    }
+  });
+
+  it("PURCHASE ORDER TEMPLATE: the order details side by side in one closed grid, the items table joined to it", () => {
+    type Table = { table: { widths: unknown[]; body: Record<string, unknown>[][] }; layout: Record<string, (i: number) => number>; margin?: number[] };
+    const doc = PO_LAYOUTS["PURCHASE ORDER TEMPLATE"](sheet(), { logo: null, measure }) as { content: Table[] };
+    const [heading, items] = doc.content;
+    const row = (i: number) => heading.table.body[i].map((c) => textsOf(c).join(" "));
+    expect(heading.table.widths).toHaveLength(3);
+    expect(row(1).slice(1)).toEqual(["PO NO : PUR-ORD/25-26/02510", "PO DATE: 07-11-2026"]);
+    expect(row(2).slice(1)).toEqual(["CURRENCY : INR", "DELIVERY DATE: 08-11-2026"]);
+    expect(row(3).slice(1)).toEqual(["MODE OF TRANSPORT: Road", "PURPOSE: General"]);
+    expect(row(4)[1]).toBe("SHIPMENT TYPE: Domestic");
+    expect(row(5)[1]).toMatch(/^DELIVERY TERM : Immediate/);
+    expect(row(6)[0]).toMatch(/^From : Sample Works-Billing/);
+    expect(row(6)[1]).toMatch(/^PAYMENT TERMS: {2}30 DAYS CREDIT/);
+    // The supplier's block runs down beside the details; the spanning cells leave no stray rules.
+    expect(heading.table.body[1][0].rowSpan).toBe(5);
+    expect([heading.table.body[4][1].colSpan, heading.table.body[5][1].colSpan, heading.table.body[6][1].colSpan]).toEqual([2, 2, 2]);
+    // Every rule is drawn, and the items table shares the box's bottom one.
+    for (let i = 0; i <= 7; i++) expect(heading.layout.hLineWidth(i)).toBe(0.75);
+    for (let i = 0; i <= 3; i++) expect(heading.layout.vLineWidth(i)).toBe(0.75);
+    expect(items.margin).toEqual([0, -0.75, 0, 0]);
+    // The other lined layouts keep the old sheets' 3pt overlap.
+    const other = PO_LAYOUTS["Import PO"](sheet(), { logo: null, measure }) as { content: Table[] };
+    expect(other.content[1].margin).toEqual([0, -3, 0, 0]);
+  });
+
+  it("PURCHASE ORDER TEMPLATE: Cost Overheads and tax rows side by side when both print", () => {
+    const s = sheet({ services: [{ serviceItem: "Shipping Charges", serviceCharges: 200, chargesText: "200" }] });
+    const doc = PO_LAYOUTS["PURCHASE ORDER TEMPLATE"](s, { logo: null, measure }) as { content: Record<string, unknown>[] };
+    const pair = doc.content.find((n) => Array.isArray(n.columns)) as { columns: unknown[] };
+    expect(pair.columns).toHaveLength(2);
+    expect(textsOf(pair.columns[0])).toContain("SERVICE ITEMS");
+    expect(textsOf(pair.columns[1])).toContain("ACCOUNT HEAD");
   });
 
   it("the heading box starts every page of ten items", () => {

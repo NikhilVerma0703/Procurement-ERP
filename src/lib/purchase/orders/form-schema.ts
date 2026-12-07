@@ -62,7 +62,47 @@ export const itemRowSchema = z.object({
   /** The Material Request row this row was made from (Create › Purchase Order on the request; 26-11-2026). */
   materialRequest: optText.optional(),
   materialRequestItem: optText.optional(),
+  /**
+   * HSN/SAC as typed on the row (the old site's field was fetched from the item and could be
+   * changed; 07-12-2026). Absent or empty: the item's own.
+   */
+  gstHsnCode: optText.optional(),
+  /**
+   * The add-on's GST columns (SGST %, CGST %, IGST % and their amounts) as typed on the row, with
+   * the row amount they were typed for (owner, 07-12-2026: editable, as on the old site); null:
+   * worked out from the Item Tax Template on every save (calc/addon.ts). Choosing another item or
+   * Item Tax Template puts them back to null (itemRowPatch). Printed on the PO sheet, and charged
+   * on the tax rows of their GST type, so the taxes and totals follow them (calc/addon.ts
+   * typedGstCharges; orders/typed-gst.ts).
+   */
+  addonGst: z
+    .object({
+      igst: num().min(0, "IGST % cannot be negative").default(0),
+      igstAmt: num().default(0),
+      cgst: num().min(0, "CGST % cannot be negative").default(0),
+      cgstAmt: num().default(0),
+      sgst: num().min(0, "SGST % cannot be negative").default(0),
+      sgstAmt: num().default(0),
+      basis: num().default(0),
+    })
+    .nullable()
+    .default(null),
 });
+
+/**
+ * A change to an item row as the form makes it. A new item drops the HSN/SAC typed on the row (the
+ * new item's is fetched, as the old field was), and a new item or Item Tax Template drops the GST
+ * columns typed on it, so they are worked out from the new template again (as the add-on filled
+ * them again when the item changed). Pure.
+ */
+export function itemRowPatch(row: ItemRowValues | undefined, patch: Partial<ItemRowValues>): Partial<ItemRowValues> {
+  if (!row) return patch;
+  const changed = (k: "itemCode" | "itemTaxTemplate") => k in patch && (patch[k] ?? null) !== (row[k] ?? null);
+  const out = { ...patch };
+  if (changed("itemCode") && row.gstHsnCode && !("gstHsnCode" in patch)) out.gstHsnCode = null;
+  if ((changed("itemCode") || changed("itemTaxTemplate")) && row.addonGst && !("addonGst" in patch)) out.addonGst = null;
+  return out;
+}
 
 export const taxRowSchema = z.object({
   id: z.string().optional(),
@@ -81,6 +121,16 @@ export const taxRowSchema = z.object({
   /** The add-on's service price (an overhead's charge this GST row is on). */
   servicePrice: num().default(0),
 });
+
+/**
+ * A tax row's Amount typed (owner, 07-12-2026: the taxes' amounts editable on a draft). ERPNext
+ * takes a typed amount only on an "Actual" row and works out the others, so typing one on any
+ * other row makes it Actual, keeping its rate (India Compliance still checks a GST row's amount
+ * against that rate on save: gst-rules.ts actualRowIssue). Pure.
+ */
+export function taxAmountPatch(row: Pick<TaxRowValues, "chargeType">, amount: number): Partial<TaxRowValues> {
+  return row.chargeType === "Actual" ? { taxAmount: amount } : { chargeType: "Actual", rowId: null, taxAmount: amount };
+}
 
 export const overheadRowSchema = z.object({
   id: z.string().optional(),
