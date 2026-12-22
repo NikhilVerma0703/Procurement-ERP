@@ -8,7 +8,7 @@ import { ListToolbar } from "@/components/purchase/list/ListToolbar";
 import { OrderTable } from "@/components/purchase/list/OrderTable";
 import { RememberListView } from "@/components/purchase/list/RememberListView";
 import { ListSelection } from "@/components/purchase/list/selection";
-import { purchaseCan } from "@/lib/purchase/access";
+import { mayOpenPoRegister, purchaseCan } from "@/lib/purchase/access";
 import { savedFilters } from "@/lib/purchase/collab/tags";
 import { LIST_FIELDS, listQueryToParams, parseListQuery } from "@/lib/purchase/orders/list";
 import { listFilterSuggestions, listOrders } from "@/lib/purchase/orders/queries";
@@ -61,6 +61,7 @@ export default async function PurchaseOrderListPage({ searchParams }: { searchPa
             canDelete={purchaseCan(user, "save")}
             canManage={purchaseCan(user, "manage")}
             canCreateReceipt={purchaseCan(user, "stock")}
+            canOpenRegister={mayOpenPoRegister(user)}
             viewer={user.email}
           />
         }

@@ -82,6 +82,15 @@ export function purchaseCan(user: unknown, action: PurchaseAction): boolean {
   return tier !== null && PURCHASE_ACTORS[action].includes(tier);
 }
 
+/**
+ * The PO Tracking Register's page and its Sync Now (docs/17): the Procurement Manager's (the PURCHASE login here)
+ * and an admin's. Owner, 22-12-2026: "an additional Google Sheets feature exclusively for the Procurement Manager".
+ */
+export function mayOpenPoRegister(user: unknown): boolean {
+  const tier = purchaseTierOf(user);
+  return tier === "PURCHASE" || tier === "ADMIN";
+}
+
 /** May this login reach /purchase or /api/purchase at all? */
 export function maySeePurchaseModule(user: unknown): boolean {
   return purchaseCan(user, "view");

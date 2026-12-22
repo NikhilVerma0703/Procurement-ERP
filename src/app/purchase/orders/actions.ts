@@ -12,6 +12,7 @@ import { notifyAfter } from "@/lib/purchase/notify/dispatch";
 import { notifyOrder } from "@/lib/purchase/notify/outbox";
 import { bulkCloseOrders, bulkDeleteOrders, bulkWorkflowOrders, type BulkOutcome } from "@/lib/purchase/orders/bulk";
 import type { ActionResult } from "@/lib/purchase/orders/form-schema";
+import { syncRegisterAfter } from "@/lib/purchase/gsheet/trigger";
 import { lastPurchaseRates, type LastPurchaseRates } from "@/lib/purchase/orders/last-purchase";
 import { parseListQuery } from "@/lib/purchase/orders/list";
 import { adjacentOrderId } from "@/lib/purchase/orders/queries";
@@ -38,6 +39,9 @@ async function gated<T>(action: PurchaseAction, fn: (user: PurchaseUser) => Prom
 function refresh(id?: string) {
   revalidatePath(PURCHASE_PATHS.orders);
   if (id) revalidatePath(orderPath(id));
+  // The PO Tracking Register in Google Sheets (owner, 18-12-2026; docs/17): every PO write that
+  // answered ok refreshes it after the response, so Created → Approved shows there in seconds.
+  syncRegisterAfter("PO changed in the ERP");
 }
 
 export async function saveOrderAction(req: SaveRequest): Promise<ActionResult<{ id: string; number: string }>> {
@@ -113,7 +117,7 @@ export async function updateOrderItemsAction(req: ActionRequest, rows: unknown) 
 
 export async function deleteOrderAction(req: ActionRequest) {
   const r = await gated("save", (u) => deleteOrder(u, req));
-  if (r.ok) revalidatePath(PURCHASE_PATHS.orders);
+  if (r.ok) refresh();
   return r;
 }
 
@@ -122,7 +126,7 @@ export async function deleteOrderAction(req: ActionRequest) {
 export async function bulkDeleteOrdersAction(ids: unknown): Promise<ActionResult<BulkOutcome>> {
   const list = parseSelectedIds(ids);
   const r = await gated("save", (u) => bulkDeleteOrders(u, list));
-  if (r.ok) revalidatePath(PURCHASE_PATHS.orders);
+  if (r.ok) refresh();
   return r;
 }
 

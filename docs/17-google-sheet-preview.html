@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview · PO Tracking Register (dummy data)</title>
+<!--
+  docs/17: what the ERP's Google Sheet will look like, drawn from the same settings the code sends to
+  Google (src/lib/purchase/gsheet/columns.ts and layout.ts: colours, widths, row heights, tabs, rules).
+  Every value below is DUMMY. Shown to the owner on 18-12-2026 before Google was connected.
+-->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: Arial, Helvetica, sans-serif; color: #202124; }
+  body { display: flex; flex-direction: column; background: #f9fbfd; }
+  .banner { background: #fff4ce; color: #5c4400; font-size: 12px; padding: 6px 12px; border-bottom: 1px solid #f0d98c; }
+  .banner b { color: #3f3000; }
+  .top { display: flex; align-items: center; gap: 10px; padding: 8px 12px 2px; background: #f9fbfd; }
+  .icon { width: 26px; height: 34px; border-radius: 3px; background: #188038; position: relative; flex: none; }
+  .icon::after { content: ""; position: absolute; left: 6px; right: 6px; top: 13px; bottom: 7px; border: 2px solid #fff; background:
+      linear-gradient(#fff,#fff) 50% 0/2px 100% no-repeat, linear-gradient(#fff,#fff) 0 50%/100% 2px no-repeat; }
+  .doc-title { font-size: 17px; color: #202124; }
+  .menu { font-size: 13px; color: #444746; padding: 0 12px 6px 48px; display: flex; gap: 14px; background: #f9fbfd; }
+  .toolbar { display: flex; align-items: center; gap: 6px; margin: 0 8px 6px; padding: 4px 10px; background: #edf2fa; border-radius: 20px; font-size: 12px; color: #444746; }
+  .toolbar button { border: 0; background: transparent; padding: 3px 8px; border-radius: 4px; font: inherit; color: inherit; cursor: pointer; }
+  .toolbar button.on { background: #d3e3fd; color: #041e49; }
+  .toolbar .sep { width: 1px; height: 18px; background: #c7c7c7; margin: 0 4px; }
+  .fbar { display: flex; align-items: center; height: 28px; border-top: 1px solid #e1e3e1; border-bottom: 1px solid #e1e3e1; background: #fff; font-size: 13px; }
+  .fbar #nm { width: 90px; padding-left: 10px; border-right: 1px solid #e1e3e1; height: 100%; line-height: 28px; color: #444746; }
+  .fbar .fx { width: 34px; text-align: center; color: #9aa0a6; font-style: italic; border-right: 1px solid #e1e3e1; height: 100%; line-height: 28px; }
+  .fbar #fv { padding-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vp { flex: 1; overflow: auto; background: #fff; position: relative; }
+  .sheet[hidden] { display: none; }
+  table { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13.33px; }
+  td, th { padding: 0 3px; overflow: hidden; white-space: nowrap; vertical-align: middle; font-weight: normal; }
+  /* the grid's frame: column letters and row numbers */
+  .cl { position: sticky; top: 0; z-index: 4; height: 22px; background: #f8f9fa; color: #444746; font-size: 11px; text-align: center; border-right: 1px solid #e1e3e1; border-bottom: 1px solid #c4c7c5; }
+  .rn { position: sticky; left: 0; z-index: 3; width: 46px; background: #f8f9fa; color: #444746; font-size: 11px; text-align: center; border-right: 1px solid #c4c7c5; border-bottom: 1px solid #e1e3e1; }
+  .corner { left: 0; z-index: 6; }
+  .cl .hid { float: right; color: #1a73e8; font-size: 9px; }
+  .grid td.g { border-right: 1px solid #e2e3e3; border-bottom: 1px solid #e2e3e3; }
+  .sel { outline: 2px solid #1a73e8; outline-offset: -2px; }
+  /* frozen rows 1-4 of the register */
+  .fz td { position: sticky; z-index: 2; }
+  .fz td.rn { z-index: 5; }
+  .r1 td { top: 22px; } .r2 td { top: 60px; } .r3 td { top: 82px; } .r4 td { top: 122px; }
+  .title { background: #17375E; color: #fff; font-weight: bold; font-size: 20px; text-align: center; }
+  .status { background: #fff; color: #4B5563; font-style: italic; font-size: 12px; text-align: center; }
+  .legend { background: #EEF3F8; color: #4B5563; font-size: 12px; white-space: pre-wrap; line-height: 1.25; }
+  .hd { text-align: center; font-weight: bold; white-space: normal; line-height: 1.2; border-top: 1px solid #17375E; border-bottom: 2px solid #17375E; border-right: 1px solid #BFCBDA; position: sticky; box-shadow: 0 3px 0 -1px #c4c7c5; }
+  .hd.erp { background: #1F4E79; color: #fff; }
+  .hd.man { background: #FFD966; color: #3F3000; }
+  .hd .fl { float: right; width: 15px; height: 15px; margin: 0 -1px 0 2px; border-radius: 2px; display: inline-flex; align-items: center; justify-content: center; }
+  .hd .fl svg { width: 11px; height: 11px; }
+  .hd.first { border-left: 1px solid #17375E; }
+  .hd.last { border-right: 1px solid #17375E; }
+  .d { height: 21px; border-right: 1px solid #BFCBDA; border-bottom: 1px solid #BFCBDA; background: #fff; }
+  .d.first { border-left: 1px solid #BFCBDA; }
+  .d.man { background: #FFF8E1; }
+  .d.zebra { background: #F5F8FC; }
+  .d.corr { background: #FCE4D6; font-style: italic; }
+  .d.st { font-weight: bold; }
+  .dd::after { content: "▾"; float: right; color: #5f6368; font-size: 11px; font-style: normal; font-weight: normal; }
+  .left { text-align: left; } .center { text-align: center; } .right { text-align: right; }
+  /* Corrections and Guide */
+  .ch { background: #C55A11; color: #fff; font-weight: bold; text-align: center; white-space: normal; height: 40px; border-right: 1px solid #BFCBDA; border-bottom: 1px solid #BFCBDA; position: sticky; top: 22px; z-index: 2; box-shadow: 0 3px 0 -1px #c4c7c5; }
+  .cc { height: 21px; border-right: 1px solid #BFCBDA; border-bottom: 1px solid #BFCBDA; }
+  .cc.sync { background: #F3F4F6; color: #4B5563; font-style: italic; }
+  .cc.ok { background: #D4EDDA; color: #1B5E20; font-weight: bold; }
+  .cc.no { color: #8B1A1A; font-weight: bold; }
+  .gt { background: #17375E; color: #fff; font-weight: bold; font-size: 17px; height: 30px; }
+  .gr { white-space: normal; vertical-align: top; padding: 3px 4px; line-height: 1.3; }
+  .gh { background: #1F4E79; color: #fff; font-weight: bold; border: 1px solid #BFCBDA; }
+  .gc { white-space: normal; vertical-align: top; padding: 3px 4px; border-right: 1px solid #BFCBDA; border-bottom: 1px solid #BFCBDA; line-height: 1.3; }
+  /* sheet tabs */
+  .tabs { display: flex; align-items: stretch; gap: 2px; height: 38px; padding: 0 8px; background: #f9fbfd; border-top: 1px solid #e1e3e1; font-size: 13px; }
+  .tabs .ic { width: 32px; display: flex; align-items: center; justify-content: center; color: #444746; font-size: 18px; }
+  .tab { display: flex; align-items: center; gap: 6px; padding: 0 14px; color: #444746; cursor: pointer; border-radius: 0 0 6px 6px; position: relative; }
+  .tab::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 4px; height: 3px; border-radius: 2px; background: var(--c); }
+  .tab.on { background: #e1e9f7; color: #0b57d0; font-weight: bold; }
+  .tab .v { font-size: 10px; color: #5f6368; }
+</style>
+</head>
+<body>
+<!-- The first draft shown to the owner (18-12-2026), every value made up. The approved sheet differs: one tab, no legend, larger text (docs/17-google-sheet-register.md). -->
+<div class="banner"><b>Preview with dummy values:</b> how the ERP will build the Google Sheet (same colours, columns, widths and tabs as the code). Not a real sheet; click the tabs at the bottom to see Corrections and Guide.</div>
+<div class="top"><div class="icon" aria-hidden="true"></div><div class="doc-title">PACIFIC ENGINEERED SURFACES – PURCHASE ORDER TRACKING REGISTER</div></div>
+<div class="menu"><span>File</span><span>Edit</span><span>View</span><span>Insert</span><span>Format</span><span>Data</span><span>Tools</span><span>Extensions</span><span>Help</span></div>
+<div class="toolbar">Zoom <button data-z="fit" class="on">Fit</button><button data-z="0.5">50%</button><button data-z="0.75">75%</button><button data-z="1">100%</button><span class="sep"></span><span>Font: Arial · 10</span></div>
+<div class="fbar"><span id="nm">A1</span><span class="fx">fx</span><span id="fv"></span></div>
+<div class="vp" id="vp">
+  <div class="sheet" id="s0"></div>
+  <div class="sheet" id="s1" hidden></div>
+  <div class="sheet" id="s2" hidden></div>
+</div>
+<div class="tabs">
+  <span class="ic">+</span><span class="ic">≡</span>
+  <div class="tab on" data-s="0" style="--c:#1F4E79">PO Register <span class="v">▾</span></div>
+  <div class="tab" data-s="1" style="--c:#C55A11">Corrections <span class="v">▾</span></div>
+  <div class="tab" data-s="2" style="--c:#4B5563">Guide <span class="v">▾</span></div>
+</div>
+
+<script>
+// ---- The register's columns, as in src/lib/purchase/gsheet/columns.ts (ERP Ref, column N, is hidden) ----
+const COLS = [
+  { h: "Sl. No.", w: 64, a: "center", f: "auto", t: "serial" },
+  { h: "Date", w: 96, a: "center", f: "erp", t: "date" },
+  { h: "PO Number", w: 178, a: "left", f: "erp", t: "text" },
+  { h: "Supplier Name", w: 270, a: "left", f: "erp", t: "text" },
+  { h: "Total Amount (INR)", w: 140, a: "right", f: "erp", t: "money" },
+  { h: "Payment Terms", w: 230, a: "left", f: "erp", t: "text" },
+  { h: "Delivery Terms", w: 210, a: "left", f: "erp", t: "text" },
+  { h: "Payment Status", w: 140, a: "center", f: "manual", t: "text" },
+  { h: "Pending Amount (INR)", w: 150, a: "right", f: "manual", t: "money" },
+  { h: "Delivery Status", w: 124, a: "center", f: "erp", t: "text" },
+  { h: "PO Status", w: 150, a: "center", f: "erp", t: "text" },
+  { h: "Supplier GSTIN", w: 150, a: "center", f: "erp", t: "text" },
+  { h: "Expected Delivery Date", w: 120, a: "center", f: "erp", t: "date" },
+];
+const SOURCES = [
+  ["Sync (once)", "Numbered by the sync when it adds the PO (oldest PO = 1); it never changes afterwards."],
+  ["ERP (every sync)", "Purchase Order › Details › Date."],
+  ["ERP (every sync)", "The PO's number, e.g. PUR-ORD/26-27/02644."],
+  ["ERP (every sync)", "Purchase Order › Details › Supplier (its name)."],
+  ["ERP (every sync)", "Purchase Order › Details › Totals › Grand Total, in INR (a PO in another currency is shown at its INR value)."],
+  ["ERP (every sync)", "Purchase Order › Terms › Payment Terms Template; when it is empty, the Payment Term of each Payment Schedule row."],
+  ["ERP (every sync)", "Purchase Order › Terms › Terms & Conditions › Terms (e.g. Immediate) — the line the PO sheet prints as DELIVERY TERM. When it is empty, the first line of the Terms and Conditions text that speaks of delivery."],
+  ["You", "Entered by the Procurement Manager. Blank when the PO is added; never changed by the sync."],
+  ["You", "Entered by the Procurement Manager. Blank when the PO is added; never changed by the sync."],
+  ["ERP (every sync)", "The PO's workflow state: Created → Pending, Approved → Approved (also Rejected, Cancelled; Not in ERP when the PO was deleted there)."],
+  ["ERP (every sync)", "The PO's status in the ERP list: Draft, To Receive and Bill, To Bill, Completed, On Hold, Closed, Cancelled."],
+  ["ERP (every sync)", "Purchase Order › Address & Contact › Supplier GSTIN."],
+  ["ERP (every sync)", "Purchase Order › Details › Required By."],
+];
+
+// ---- DUMMY rows, newest on top. c: columns a Corrections line overrides (shown orange) ----
+const ROWS = [
+  { v: [10, "18-12-2026", "PUR-ORD/26-27/09010", "ABC Hardware & Tools", 118000, "100% Advance Payment", "Immediate", "", "", "Pending", "Draft", "29ABCDE1234F1Z5", "20-12-2026"] },
+  { v: [9, "18-12-2026", "PUR-ORD/26-27/09009", "XYZ Chemicals Pvt Ltd", 472500, "30 DAYS CREDIT", "1 WEEK", "Not Paid", 472500, "Approved", "To Receive and Bill", "33XYZAB5678C1Z2", "25-12-2026"] },
+  { v: [8, "17-12-2026", "PUR-ORD/26-27/09008", "Overseas Sample Trading Co. Ltd", 4724885.22, "100% 120 Days From BL date", "FOB SHANGHAI PORT", "", "", "Pending", "Draft", "", "25-01-2027"] },
+  { v: [7, "16-12-2026", "PUR-ORD/26-27/09007", "Model Signage & Prints", 28320, "50% ADVANCE AND BALANCE BEFORE DISPATCH", "1 WEEK", "Advance Paid", 14160, "Pending", "Draft", "29MODEL2345G1Z9", "21-12-2026"], c: [6] },
+  { v: [6, "15-12-2026", "PUR-ORD/26-27/09006", "Test Minerals & Silicates", 1756975.38, "30 DAYS CREDIT", "DELIVERY AT PACIFIC", "Partially Paid", 600000, "Approved", "To Receive and Bill", "36TESTM7890F1Z4", "22-12-2026"] },
+  { v: [5, "14-12-2026", "PUR-ORD/26-27/09005", "Sample Packaging Co.", 28320, "Immediate", "1 - 2 Days", "Advance Paid", 14160, "Approved", "To Bill", "27SAMPL9012D1Z8", "16-12-2026"] },
+  { v: [4, "12-12-2026", "PUR-ORD/26-27/09004", "Demo Electricals", 9500, "Immediate", "Immediate", "Fully Paid", 0, "Approved", "Completed", "29DEMOE3456E1Z1", "12-12-2026"], c: [4] },
+  { v: [3, "11-12-2026", "PUR-ORD/26-27/09003", "Alpha Fasteners", 56640, "45 DAYS CREDIT", "2 WEEKS", "", "", "Rejected", "To Receive and Bill", "29ALPHA6789H1Z3", "18-12-2026"] },
+  { v: [2, "10-12-2026", "PUR-ORD/26-27/09002", "Beta Industrial Gases", 12980, "Immediate", "Immediate", "Not Paid", 12980, "Cancelled", "Cancelled", "29BETAI1234J1Z6", "11-12-2026"] },
+  { v: [1, "08-12-2026", "PUR-ORD/26-27/09001", "Gamma Logistics", 35400, "Immediate", "Immediate", "Fully Paid", 0, "Not in ERP", "Draft", "29GAMMA5678K1Z0", "09-12-2026"] },
+];
+const CORRECTIONS = [
+  ["PUR-ORD/26-27/09007", "Delivery Terms", "1 WEEK", "Supplier confirmed by phone (dummy)", "(blank)", "Applied"],
+  ["PUR-ORD/26-27/09004", "Total Amount (INR)", "9,500.00", "Revised quotation (dummy)", "9,440.00", "Applied"],
+  ["PUR-ORD/26-27/09999", "Supplier Name", "Example Corp", "Typed wrong number (dummy)", "", "Not applied: no PO with this number in the ERP"],
+];
+const GUIDE_RULES = [
+  "1. One-way: the Procurement ERP fills this sheet. Nothing typed here ever changes the ERP.",
+  "2. The sync runs within seconds of a PO being saved, approved, rejected, cancelled or received in the ERP, every 5 minutes besides, and on Sync Now (ERP › Buying › Purchase Order › ··· › Google Sheet Register). Row 2 of the register says when it last ran.",
+  "3. One row per PO, found by its PO Number (and the hidden ERP Ref column). New POs are added at the top. Sl. No. is given once, in date order (the oldest PO is 1), and never changes.",
+  "4. BLUE columns come from the ERP and are rewritten on every sync. To correct one, add a line in the Corrections tab (PO Number, Column, Correct Value): the cell turns orange and keeps your value until you delete the line.",
+  "5. YELLOW columns (Payment Status, Pending Amount) are yours. The sync leaves them exactly as you typed them, also when the PO changes in the ERP.",
+  "6. Sort and filter freely, and add your own columns at the right. Keep the headings in row 4 as they are: the sync finds its columns by them. Do not delete rows: a deleted PO row comes back at the top at the next sync, without what you typed in it.",
+  "7. A PO deleted in the ERP stays here, marked Not in ERP, so nothing you typed against it is lost. Delete the row yourself when it is no longer needed.",
+  "8. If a sync fails (no internet, Google unavailable), the sheet keeps working with the data it has; row 2 then says so, and the next sync catches up.",
+];
+const LEGEND =
+  "BLUE headings — filled from the Procurement ERP and refreshed on every sync (a value typed there is overwritten; to fix one, add a line in the Corrections tab: the cell turns orange).    " +
+  "YELLOW headings — Payment Status and Pending Amount: kept by you; the sync never changes them.    " +
+  "One-way: nothing typed in this sheet goes back to the ERP.";
+const STATUS = "Last synced from the Procurement ERP: 18-12-2026 17:42:10 IST  ·  9 purchase orders  ·  ERP › Buying › Purchase Order → this sheet (one-way)";
+
+const DELIVERY = { "Pending": ["#FFF0C2", "#7A5200"], "Approved": ["#D4EDDA", "#1B5E20"], "Rejected": ["#F8D7DA", "#8B1A1A"], "Cancelled": ["#E5E7EB", "#4B5563"], "Not in ERP": ["#E5E7EB", "#4B5563", "line-through"] };
+const PAYMENT = { "Fully Paid": ["#D4EDDA", "#1B5E20"], "Partially Paid": ["#FFF0C2", "#7A5200"], "Advance Paid": ["#DCEBFA", "#1F4E79"], "Not Paid": ["#F8D7DA", "#8B1A1A"] };
+
+const L = (i) => String.fromCharCode(65 + i);
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+/** ₹ with Indian grouping, as the sheet's number format shows it. */
+function inr(n) {
+  if (n === "" || n == null) return "";
+  const [i, d] = Math.abs(n).toFixed(2).split(".");
+  let head = i.slice(0, -3), tail = i.slice(-3);
+  if (head) tail = "," + tail;
+  head = head.replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  return (n < 0 ? "-" : "") + "₹" + head + tail + "." + d;
+}
+const FILTER = '<span class="fl"><svg viewBox="0 0 12 12"><path d="M1 2.5h10M3 6h6M5 9.5h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>';
+
+function cell(cls, addr, raw, html, style = "", extra = "") {
+  return `<td class="${cls}" data-a="${addr}" data-v="${esc(raw)}" style="${style}" ${extra}>${html}</td>`;
+}
+
+function register() {
+  const W = COLS.reduce((s, c) => s + c.w, 0);
+  let h = `<table style="width:${46 + W}px"><colgroup><col style="width:46px">${COLS.map((c) => `<col style="width:${c.w}px">`).join("")}</colgroup>`;
+  h += `<tr><td class="cl rn corner"></td>${COLS.map((c, i) => `<td class="cl">${L(i)}${i === COLS.length - 1 ? '<span class="hid" title="Column N (ERP Ref, the PO\'s record id) is hidden">◂▸</span>' : ""}</td>`).join("")}</tr>`;
+  const n = COLS.length;
+  h += `<tr class="fz r1" style="height:38px"><td class="rn">1</td>${cell("title", "A1", document.querySelector(".doc-title").textContent, esc(document.querySelector(".doc-title").textContent), "", `colspan="${n}"`)}</tr>`;
+  h += `<tr class="fz r2" style="height:22px"><td class="rn">2</td>${cell("status", "A2", STATUS, esc(STATUS), "", `colspan="${n}"`)}</tr>`;
+  h += `<tr class="fz r3" style="height:40px"><td class="rn">3</td>${cell("legend", "A3", LEGEND, esc(LEGEND), "", `colspan="${n}"`)}</tr>`;
+  h += `<tr class="fz r4" style="height:44px"><td class="rn">4</td>${COLS.map((c, i) =>
+    cell(`hd ${c.f === "manual" ? "man" : "erp"}${i === 0 ? " first" : ""}${i === n - 1 ? " last" : ""}`, `${L(i)}4`, c.h, FILTER + esc(c.h))).join("")}</tr>`;
+  ROWS.forEach((r, k) => {
+    const row = 5 + k;
+    h += `<tr><td class="rn">${row}</td>`;
+    r.v.forEach((v, i) => {
+      const c = COLS[i];
+      let cls = `d ${c.a}${i === 0 ? " first" : ""}`, style = "", shown = v, raw = v;
+      if (c.t === "money") { shown = inr(v); }
+      if (c.t === "date" && v) raw = v.replace(/-/g, "/");
+      if (c.f === "manual") cls += " man";
+      const corrected = (r.c || []).includes(i);
+      const colour = i === 9 ? DELIVERY[v] : i === 7 ? PAYMENT[v] : null;
+      if (corrected) cls += " corr";
+      else if (colour) { cls += " st"; style = `background:${colour[0]};color:${colour[1]};${colour[2] ? "text-decoration:" + colour[2] : ""}`; }
+      else if (c.f !== "manual" && row % 2 === 0) cls += " zebra";
+      if (i === 7) cls += " dd";
+      h += cell(cls, `${L(i)}${row}`, raw, esc(shown), style);
+    });
+    h += "</tr>";
+  });
+  // The formatted blank row the sheet keeps below the data (new rows are inserted at the top).
+  const blank = 5 + ROWS.length;
+  h += `<tr><td class="rn">${blank}</td>${COLS.map((c, i) => cell(`d ${c.a}${i === 0 ? " first" : ""}${c.f === "manual" ? " man" : ""}${i === 7 ? " dd" : ""}`, `${L(i)}${blank}`, "", "")).join("")}</tr>`;
+  return h + "</table>";
+}
+
+function corrections() {
+  const W = [180, 190, 210, 280, 190, 300];
+  const H = ["PO Number", "Column", "Correct Value", "Reason / Note", "ERP Value (filled by sync)", "Status (filled by sync)"];
+  let h = `<table style="width:${46 + W.reduce((a, b) => a + b, 0)}px"><colgroup><col style="width:46px">${W.map((w) => `<col style="width:${w}px">`).join("")}</colgroup>`;
+  h += `<tr><td class="cl rn corner"></td>${W.map((_, i) => `<td class="cl">${L(i)}</td>`).join("")}</tr>`;
+  h += `<tr><td class="rn" style="position:sticky;top:22px;z-index:5">1</td>${H.map((t, i) => cell("ch", `${L(i)}1`, t, esc(t))).join("")}</tr>`;
+  for (let r = 0; r < 22; r++) {
+    const line = CORRECTIONS[r] || ["", "", "", "", "", ""];
+    h += `<tr><td class="rn">${r + 2}</td>`;
+    line.forEach((v, i) => {
+      let cls = "cc";
+      if (i >= 4) cls += " sync";
+      if (i === 5 && v) cls = v === "Applied" ? "cc sync ok" : "cc sync no";
+      if (i === 1 && v) cls += " dd";
+      h += cell(cls, `${L(i)}${r + 2}`, v, esc(v));
+    });
+    h += "</tr>";
+  }
+  return h + "</table>";
+}
+
+function guide() {
+  const W = [210, 130, 720];
+  let h = `<table style="width:${46 + 1060}px"><colgroup><col style="width:46px">${W.map((w) => `<col style="width:${w}px">`).join("")}</colgroup>`;
+  h += `<tr><td class="cl rn corner"></td>${W.map((_, i) => `<td class="cl">${L(i)}</td>`).join("")}</tr>`;
+  const t = "PO Tracking Register — how it works";
+  h += `<tr><td class="rn">1</td>${cell("gt", "A1", t, esc(t), "", 'colspan="3"')}</tr>`;
+  h += `<tr style="height:21px"><td class="rn">2</td><td colspan="3"></td></tr>`;
+  GUIDE_RULES.forEach((r, k) => { h += `<tr><td class="rn">${3 + k}</td>${cell("gr", `A${3 + k}`, r, esc(r), "", 'colspan="3"')}</tr>`; });
+  const top = 3 + GUIDE_RULES.length;
+  h += `<tr style="height:21px"><td class="rn">${top}</td><td colspan="3"></td></tr>`;
+  h += `<tr><td class="rn">${top + 1}</td>${["Column", "Filled by", "Where it comes from"].map((x, i) => cell("gh", `${L(i)}${top + 1}`, x, esc(x))).join("")}</tr>`;
+  COLS.forEach((c, k) => {
+    const row = top + 2 + k;
+    h += `<tr><td class="rn">${row}</td>${[c.h, SOURCES[k][0], SOURCES[k][1]].map((x, i) => cell("gc", `${L(i)}${row}`, x, esc(x), i === 0 ? "border-left:1px solid #BFCBDA" : "")).join("")}</tr>`;
+  });
+  return h + "</table>";
+}
+
+const sheets = [document.getElementById("s0"), document.getElementById("s1"), document.getElementById("s2")];
+sheets[0].innerHTML = register();
+sheets[1].innerHTML = corrections();
+sheets[2].innerHTML = guide();
+
+// Tabs
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
+  sheets.forEach((s, i) => (s.hidden = String(i) !== t.dataset.s));
+  select(null);
+  applyZoom();
+}));
+
+// Clicking a cell shows it in the formula bar, as Sheets does.
+let selected = null;
+function select(td) {
+  if (selected) selected.classList.remove("sel");
+  selected = td;
+  if (!td) { document.getElementById("nm").textContent = "A1"; document.getElementById("fv").textContent = ""; return; }
+  td.classList.add("sel");
+  document.getElementById("nm").textContent = td.dataset.a;
+  document.getElementById("fv").textContent = td.dataset.v;
+}
+document.getElementById("vp").addEventListener("click", (e) => { const td = e.target.closest("td[data-a]"); if (td) select(td); });
+
+// Zoom: Fit shows every column in the window.
+let zoom = "fit";
+function applyZoom() {
+  const s = sheets.find((x) => !x.hidden);
+  const table = s.querySelector("table");
+  s.style.zoom = 1;
+  const z = zoom === "fit" ? Math.max(0.35, Math.min(1, (document.getElementById("vp").clientWidth - 4) / table.offsetWidth)) : Number(zoom);
+  s.style.zoom = z;
+}
+document.querySelectorAll(".toolbar button").forEach((b) => b.addEventListener("click", () => {
+  zoom = b.dataset.z;
+  document.querySelectorAll(".toolbar button").forEach((x) => x.classList.toggle("on", x === b));
+  applyZoom();
+}));
+window.addEventListener("resize", applyZoom);
+applyZoom();
+</script>
+</body>
+</html>

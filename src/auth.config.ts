@@ -19,6 +19,8 @@ export const authConfig = {
     authorized({ auth, request }) {
       const p = request.nextUrl.pathname;
       if (p === "/login" || p.startsWith("/api/auth/")) return true;
+      // Called by a scheduler, with no session: each asks for CRON_SECRET itself (docs/17).
+      if (p.startsWith("/api/purchase/cron/")) return true;
       if (auth?.user) return true;
       // An API answers 401 rather than being redirected to an HTML page.
       if (p.startsWith("/api/")) return Response.json({ error: "Sign in first." }, { status: 401 });

@@ -14,6 +14,8 @@ export const PURCHASE_API_ROOT = "/api/purchase";
 export const PURCHASE_PATHS = {
   orders: "/purchase/orders",
   orderNew: "/purchase/orders/new",
+  // The PO Tracking Register in Google Sheets: its status and Sync Now (owner, 18-12-2026; docs/17).
+  ordersGoogleSheet: "/purchase/orders/google-sheet",
   suppliers: "/purchase/suppliers",
   items: "/purchase/items",
   addresses: "/purchase/addresses",

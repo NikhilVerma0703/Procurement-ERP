@@ -32,7 +32,9 @@
     "check:po-prints": "tsx --conditions=react-server scripts/check-po-prints.ts",
     "check:material-requests": "tsx --conditions=react-server scripts/check-material-requests.ts",
     "check:stock-entry": "tsx --conditions=react-server scripts/check-stock-entry.ts",
-    "rename:fy": "tsx --conditions=react-server scripts/fy-rename.ts"
+    "rename:fy": "tsx --conditions=react-server scripts/fy-rename.ts",
+    "gsheet:connect": "tsx --conditions=react-server scripts/gsheet-connect.ts",
+    "gsheet:sync": "tsx --conditions=react-server scripts/gsheet-sync.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "5.9.1",

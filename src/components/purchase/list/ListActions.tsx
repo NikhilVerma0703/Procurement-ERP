@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Download, Loader2, MoreHorizontal, Plus, RefreshCw } from "lucide-react";
+import { ChevronDown, Download, FileSpreadsheet, Loader2, MoreHorizontal, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { bulkCloseAction, bulkDeleteOrdersAction, bulkPurchaseReceiptAction, bulkWorkflowAction } from "@/app/purchase/orders/actions";
 import { cn } from "@/lib/purchase/cn";
@@ -38,7 +38,7 @@ type Dialog =
   | { kind: "tags" }
   | { kind: "workflow"; outcome: BulkOutcome };
 
-export function ListActions({ exportHref, selectionExportAction, layouts, defaultLayout, canApprove, canDelete, canManage, canCreateReceipt, viewer }: {
+export function ListActions({ exportHref, selectionExportAction, layouts, defaultLayout, canApprove, canDelete, canManage, canCreateReceipt, canOpenRegister, viewer }: {
   /** The filtered list as Excel (the ⋯ menu). */
   exportHref: string;
   /** Where the selection's Export posts its ids (the list's sort kept). */
@@ -52,6 +52,8 @@ export function ListActions({ exportHref, selectionExportAction, layouts, defaul
   canManage: boolean;
   /** May make Purchase Receipts (Actions › Purchase Receipt). */
   canCreateReceipt: boolean;
+  /** May open the PO Tracking Register's page (the ⋯ menu's Google Sheet Register). */
+  canOpenRegister: boolean;
   /** The signed-in user (Assign To's "Assign to me"). */
   viewer: string;
 }) {
@@ -227,6 +229,13 @@ export function ListActions({ exportHref, selectionExportAction, layouts, defaul
               <Download className="h-4 w-4" aria-hidden />
               Export (Excel)
             </a>
+            {/* Not on the old site: the PO Tracking Register in Google Sheets (owner, 18-12-2026; docs/17). */}
+            {canOpenRegister && (
+              <Link href={PURCHASE_PATHS.ordersGoogleSheet} role="menuitem" onClick={() => menu.setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">
+                <FileSpreadsheet className="h-4 w-4" aria-hidden />
+                Google Sheet Register
+              </Link>
+            )}
             <button type="button" role="menuitem" onClick={() => { menu.setOpen(false); toggleSidebar(); }} className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50">
               Toggle Sidebar
             </button>

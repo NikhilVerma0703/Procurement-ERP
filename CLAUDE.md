@@ -26,6 +26,8 @@ npm run import:xlsx -- --xlsx <export.xlsx> --sheets <dir>  # load from the old 
 npm run topup:xlsx -- --xlsx <export.xlsx> --sheets <dir>   # top up from a newer export (dry run unless --apply --target <host>)
 npm run import:erpnext  # load the newest backup in data/erpnext-backup (another machine's DB: --target <host>)
 npm run rename:fy -- --apply  # after every import: documents renamed to their own date's financial year (owner, 30-11-2026; without --apply it reports)
+npm run gsheet:connect  # one-time Google sign-in (procurement@pacific-surfaces.com) for the PO Tracking Register (docs/17)
+npm run gsheet:sync -- --watch  # PO Tracking Register (active POs, latest = S. No. 1): sync now, then every 5 min and on any PO change (one-way ERP → Google Sheet)
 npm run verify:erpnext  # read-only: does the database still equal the backup?
 npm run merge:sql  # rebuild merge/ for the Main ERP after any schema change
 npm run export:data -- --out "<folder>"  # every record as readable Excel, by the old menus (company data: outside the repo)
@@ -80,6 +82,7 @@ npm run export:data -- --out "<folder>"  # every record as readable Excel, by th
 | PO timeline, comments, attachments, email, notifications | `docs/08-activity-and-email.md` (code: `src/lib/purchase/{orders,notify}/`, `src/components/purchase/activity/`) |
 | Masters screens (Supplier, Item, Address, Contact, templates): rules, quick entry, variants, rename | `docs/09-masters.md` (code: `src/lib/purchase/masters/`, `src/components/purchase/masters/`) |
 | Final pass (30-11-2026): + Create new, GSTIN auto-fill, notifications, Buying/Stock audits | `docs/16-*.md` (code: `src/lib/purchase/{link-create.ts,gst-api/,notify/,buying/}`; SQL as run on the Main ERP: `scripts/0177`–`0184`) |
+| PO Tracking Register in Google Sheets (one-way ERP → sheet, owner 18-12-2026): which POs, columns, sync, setup | `docs/17-google-sheet-register.md` (code: `src/lib/purchase/gsheet/`, page `/purchase/orders/google-sheet`; scripts `gsheet-connect.ts`, `gsheet-sync.ts`) |
 | Merge into the Main ERP: what moves, seams, SQL script, cut-over | `docs/10-merge-guide.md` (files: `merge/`, made by `scripts/make-merge-sql.ts`) |
 | Acceptance checklist, sign-off, every open owner decision | `docs/11-acceptance.md` |
 | Stock › Masters & Reports: every section, the old list view (columns by window width), the masters' rules, the five further reports | `docs/14-stock-screens-and-reports.md` (code: `src/lib/purchase/doc/{screens,list-view,list-data,master-form,doc-save}.ts`, `src/components/purchase/doc/`, `src/lib/purchase/stock/reports-more*.ts`) |

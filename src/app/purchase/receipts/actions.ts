@@ -8,6 +8,7 @@
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/lib/purchase/orders/form-schema";
 import { PURCHASE_PATHS, receiptPath } from "@/lib/purchase/routes";
+import { syncRegisterAfter } from "@/lib/purchase/gsheet/trigger";
 import { notifyAfter } from "@/lib/purchase/notify/dispatch";
 import { purchaseGate, purchaseRefusal } from "@/lib/purchase/server/gate";
 import { purchaseWrite } from "@/lib/purchase/server/write";
@@ -45,6 +46,8 @@ export async function submitReceiptAction(req: { id: string; doc: unknown; modif
     revalidatePath(receiptPath(r.value.id));
     revalidatePath(PURCHASE_PATHS.gateEntries);
     notifyAfter("Purchase Receipt", r.value.id, { submitted: true }, user.email);
+    // The receipt moved its POs' status (To Bill…): the PO Tracking Register follows (docs/17).
+    syncRegisterAfter("Purchase Receipt submitted");
   }
   return r;
 }
@@ -62,6 +65,7 @@ export async function cancelReceiptAction(req: { id: string; modified: string | 
     revalidatePath(PURCHASE_PATHS.receipts);
     revalidatePath(receiptPath(r.value.id));
     revalidatePath(PURCHASE_PATHS.gateEntries);
+    syncRegisterAfter("Purchase Receipt cancelled");
   }
   return r;
 }

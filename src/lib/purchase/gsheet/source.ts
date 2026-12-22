@@ -1,0 +1,114 @@
+// Where the PO Tracking Register's POs come from (docs/17). Server only.
+//
+//   "erp"       this ERP's own database. The normal case, and the only one on the Main ERP.
+//   "snapshot"  a read-only copy of the live ERP's active POs in data/google/live-pos.json
+//               (gitignored: company data). For the local trial only: the owner asked for the live
+//               POs in the sheet (22-12-2026) before anything is merged or deployed, and this
+//               computer's own database is an older copy of them.
+//
+// The choice is kept with the sheet (purchase_settings), not guessed: a sheet filled from the live
+// copy is never quietly refilled from the local database, not even by a PO saved on this computer.
+// A snapshot that is missing stops the sync.
+import "server-only";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { PO_STATUS_KEYS, labelOf } from "../orders/labels";
+import { db } from "../server/db";
+import { isActivePo } from "./numbers";
+import type { ErpRow } from "./plan";
+import { registerValues, type RegisterSource } from "./rows";
+
+export type SourceKind = "erp" | "snapshot";
+
+export interface RegisterOrders {
+  active: ErpRow[];
+  /** Record ids of the cancelled POs, where the source knows them. */
+  cancelled: Set<string>;
+  /** When the POs were read, for a snapshot; null = just now, from the database. */
+  takenAt: Date | null;
+}
+
+const SNAPSHOT_FILE = path.join("data", "google", "live-pos.json");
+
+const WORKFLOW = { CREATED: "Created", APPROVED: "Approved", REJECTED: "Rejected" } as const;
+const DOCSTATUS = { DRAFT: "Draft", SUBMITTED: "Submitted", CANCELLED: "Cancelled" } as const;
+
+const pick = (all: RegisterSource[], takenAt: Date | null): RegisterOrders => ({
+  active: all.filter(isActivePo).map((s) => ({ id: s.id, number: s.number, values: registerValues(s) })),
+  cancelled: new Set(all.filter((s) => s.docStatus === "Cancelled").map((s) => s.id)),
+  takenAt,
+});
+
+async function fromDatabase(): Promise<RegisterOrders> {
+  const pos = await db.purchaseOrder.findMany({
+    select: {
+      id: true,
+      number: true,
+      transactionDate: true,
+      scheduleDate: true,
+      supplierName: true,
+      grandTotal: true,
+      conversionRate: true,
+      status: true,
+      workflowState: true,
+      docStatus: true,
+      supplierGstin: true,
+      terms: true,
+      termsTemplate: { select: { code: true } },
+      paymentTermsTemplate: { select: { code: true } },
+      paymentSchedule: { select: { paymentTermName: true }, orderBy: { idx: "asc" } },
+    },
+  });
+  return pick(
+    pos.map((p) => ({
+      id: p.id,
+      number: p.number,
+      transactionDate: p.transactionDate,
+      scheduleDate: p.scheduleDate,
+      supplierName: p.supplierName,
+      // The Grand Total the PO shows and prints, at its exchange rate; not the stored
+      // base_grand_total, which leaves out the Cost Overheads (freight, …) the old add-on put into
+      // the Grand Total (11 active POs, 22-12-2026). What is to be paid is the whole of it.
+      totalInr: Number(p.grandTotal.toString()) * Number(p.conversionRate.toString()),
+      status: labelOf(PO_STATUS_KEYS, p.status),
+      workflowState: WORKFLOW[p.workflowState],
+      docStatus: DOCSTATUS[p.docStatus],
+      supplierGstin: p.supplierGstin,
+      paymentTermsTemplate: p.paymentTermsTemplate?.code ?? null,
+      paymentScheduleTerms: p.paymentSchedule.map((s) => s.paymentTermName ?? ""),
+      termsTemplate: p.termsTemplate?.code ?? null,
+      terms: p.terms,
+    })),
+    null,
+  );
+}
+
+/**
+ * Changes whenever a PO is added, deleted or saved (updated_at moves on every PO write). One small
+ * row read, so the 5-minute job need not read every PO to learn that nothing happened.
+ */
+export async function ordersFingerprint(kind: SourceKind): Promise<{ seen: string; takenAt: Date | null }> {
+  if (kind === "snapshot") {
+    const { takenAt } = await fromSnapshot();
+    return { seen: `snapshot|${takenAt!.toISOString()}`, takenAt };
+  }
+  const [r] = await db.$queryRaw<{ n: number; m: Date | null }[]>`SELECT count(*)::int AS n, max(updated_at) AS m FROM purchase_orders`;
+  return { seen: `${r?.n ?? 0}|${r?.m?.toISOString() ?? ""}`, takenAt: null };
+}
+
+type SnapshotRow = Omit<RegisterSource, "transactionDate" | "scheduleDate"> & { transactionDate: string; scheduleDate: string | null };
+
+async function fromSnapshot(): Promise<RegisterOrders> {
+  let file: { takenAt: string; rows: SnapshotRow[] };
+  try {
+    file = JSON.parse(await readFile(path.join(process.cwd(), SNAPSHOT_FILE), "utf8"));
+  } catch {
+    throw new Error(`The copy of the live ERP's POs (${SNAPSHOT_FILE}) cannot be read. The sheet keeps what it has.`);
+  }
+  return pick(
+    file.rows.map((r) => ({ ...r, transactionDate: new Date(r.transactionDate), scheduleDate: r.scheduleDate ? new Date(r.scheduleDate) : null })),
+    new Date(file.takenAt),
+  );
+}
+
+export const loadOrders = (kind: SourceKind): Promise<RegisterOrders> => (kind === "snapshot" ? fromSnapshot() : fromDatabase());
