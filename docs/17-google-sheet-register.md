@@ -58,39 +58,61 @@ whole Procurement ERP, Buying and Stock. The sheet is the Procurement Manager's,
 
 | # | Column | Filled by | Source |
 |---|---|---|---|
-| 1 | Sl. No. | sync | The latest PO number is 1. Renumbered when a PO is added or leaves. |
+| 1 | Sl. No. | sync | The latest PO number is 1. Renumbered when a PO is added, cancelled or deleted. |
 | 2 | Date | ERP | Details › Date (`transaction_date`) |
 | 3 | PO Number | ERP | The PO's number (`number`) |
 | 4 | Supplier Name | ERP | Details › Supplier, its name (`supplier_name`) |
 | 5 | Total Amount (INR) | ERP | Totals › Grand Total × exchange rate (`grand_total` × `conversion_rate`). Not the stored `base_grand_total`: it leaves out the Cost Overheads that the old add-on put into the Grand Total (11 active POs). |
 | 6 | Payment Terms | ERP | Terms › Payment Terms Template. When it is empty: the Payment Term of each Payment Schedule row, joined with " + ". |
 | 7 | Delivery Terms | ERP | Terms › Terms & Conditions › **Terms**, e.g. Immediate (`terms_template_id`). This is the line the PO sheet prints as DELIVERY TERM. When it is empty: the first line of the Terms and Conditions text that mentions delivery ("DELIVERY AT PACIFIC"), with any "Delivery Term –" label removed. Otherwise blank. |
-| 8 | Payment Status | **manager** | Blank when the row is added; never written by the sync. It has a dropdown (Not Paid / Advance Paid / Partially Paid / Fully Paid), and any other text is still accepted. |
+| 8 | Payment Status | **manager** | Blank when the row is added; never written by the sync. Typed freely: its dropdown, and the colours that went with its four values, were taken out (owner, 23-12-2026). |
 | 9 | Pending Amount (INR) | **manager** | Blank when the row is added; never written by the sync. |
-| 10 | Delivery Status | ERP | Workflow state: **Created → Pending** (amber), **Approved → Approved** (green). Also Rejected (red). Cancelled, Not in ERP and Duplicate row (grey) appear only on a row kept for what was typed in it (below). |
-| 11 | PO Status | ERP | The PO's status: Draft, To Receive and Bill, To Bill, Completed, On Hold, Closed, Cancelled. It shows whether the goods have come in. |
-| 12 | Supplier GSTIN | ERP | Address & Contact › Supplier GSTIN |
-| 13 | Expected Delivery Date | ERP | Details › Required By (`schedule_date`) |
-| 14 | ERP Ref (hidden) | sync | The PO's record id. It is the row's key, so a renamed PO keeps its row. |
+| 10 | Delivery Status | ERP | Workflow state: **Created → Pending** (amber), **Approved → Approved** (green). Also Rejected (red). Cancelled, Not in ERP and Duplicate row (grey) appear only on a row whose PO is no longer active (below). |
+| 11 | Invoice Receipt Status | **Finance/Accounts** | Yes or No, from a dropdown that accepts nothing else: the sheet's only one (owner, 23-12-2026). Blank when the row is added; never written by the sync. |
+| 12 | PO Status | ERP | The PO's status: Draft, To Receive and Bill, To Bill, Completed, On Hold, Closed, Cancelled. It shows whether the goods have come in. |
+| 13 | Supplier GSTIN | ERP | Address & Contact › Supplier GSTIN |
+| 14 | Expected Delivery Date | ERP | Details › Required By (`schedule_date`) |
+| 15 | ERP Ref (hidden) | sync | The PO's record id. It is the row's key, so a renamed PO keeps its row. |
+| 16 | ERP Sync (hidden) | sync | The marks that tell which cells were edited by hand (below). |
 
-Columns 1–10 are the owner's, in the owner's order and with the owner's headings. Columns 11–13 are the
-optional extra columns the owner allowed.
+Columns 1–10 are the owner's, in the owner's order and with the owner's headings. Column 11 was added by the
+owner on 23-12-2026. Columns 12–14 are the optional extra columns the owner allowed.
 
-**Telling the two kinds of column apart:**
-- **Blue headings** are ERP columns. They carry a warning-only protection, so typing in them shows "this is
-  overwritten at the next sync". A wrong value is put right in the ERP; the sheet follows.
-- **Yellow headings, on light-yellow cells,** are the manager's columns.
+**Blue headings** are the ERP's columns. **Yellow headings, on light-yellow cells,** are kept by hand: the manager's two, and
+Finance/Accounts' Invoice Receipt Status.
 
-### When a PO stops being active
+### Edited by hand
 
-This is about POs made since 23-12-2026; the older rows always stay (above).
+Every cell can be edited, the headings too, by whoever has the sheet as an Editor, and **the edit stays** (owner,
+23-12-2026). Nothing typed in the sheet reaches the ERP.
 
-A cancelled or deleted PO's row is taken out and the numbers close up. If the manager had typed anything in that row
-(Payment Status, Pending Amount, or a column of their own), the row stays, without a S. No., and Delivery Status says
-Cancelled or Not in ERP. Nothing typed is ever lost.
+- **An edited cell no longer follows the ERP;** the rest of its row does. Emptying a cell is an edit too. To make the cell
+  follow the ERP again, type what the ERP says.
+- **How the sync knows:** the hidden **ERP Sync** column holds a mark of what the sync last put in each cell of the row
+  (`marks.ts`). A cell that differs from its mark was edited by hand. The marks are in the sheet, so they move with a
+  sorted row and stay with the sheet when another ERP fills it.
+- **Columns are found by a tag** Google keeps on each (`COLUMN_TAG`), not by their heading. A column that is deleted stops
+  the sync, with a message in row 2.
+- **What the sync still writes over:** its own line in row 2, and nothing else. A whole row deleted by hand comes back, as its
+  PO is still active.
+- A row someone types for themselves, which matches no PO, is left alone.
 
-A sync that would take out, or mark as gone, more than 25 rows and 2% of the sheet stops instead: that is a wrong or incomplete
-database. `--allow-removals` lets one sync through.
+### Nothing leaves the sheet (owner, 23-12-2026)
+
+The sheet is a file in the Procurement Manager's own Google Drive, apart from the ERP. If the ERP is down, moved or removed, it
+stays as it was at the last sync, and can be opened and edited as before.
+
+- **No PO's row is ever taken out.** The row of a PO cancelled or deleted in the ERP keeps all its data, loses its S. No., and its
+  Delivery Status says Cancelled or Not in ERP. Only an exact, unedited copy of a row whose PO still has one goes, so that a PO
+  is never there twice.
+- **A dead or damaged ERP cannot spoil it.** The sync stops, changes no cell and says so in row 2 and on the status page when:
+  - the ERP cannot be read, or gives no active PO;
+  - more than 25 POs and 2% of the sheet would be marked as gone at once;
+  - the number, date, supplier or amount of more than 25 POs and 2% of the sheet would change at once.
+
+  It goes on by itself once the ERP is right again. `--allow-removals` lets one sync through, when a person has looked and the
+  change is meant. Damage to fewer POs than that looks like ordinary work and is copied.
+- **To go back to an earlier day:** File › Version history in Google Sheets, which Google keeps by itself.
 
 ## How the sync works (`src/lib/purchase/gsheet/`)
 
@@ -99,7 +121,8 @@ database. `--allow-removals` lets one sync through.
 | `numbers.ts` | Which POs, whose, and their order (pure) |
 | `columns.ts` | The columns, rows and headings (pure) |
 | `rows.ts` | One PO → its row: status mapping, delivery and payment terms, dates as Google serials (pure) |
-| `plan.ts` | `planSync()`: given the sheet as read and the ERP's POs, works out the rows to add and take out and the cells that differ (pure; `tests/purchase/gsheet-register.test.ts`) |
+| `plan.ts` | `planSync()`: given the sheet as read and the ERP's POs, works out the rows to add and the cells that differ (pure; `tests/purchase/gsheet-register.test.ts`) |
+| `marks.ts` | Which cells were edited by hand (pure) |
 | `layout.ts` | The look, as Sheets API requests, sent when the ERP creates or rebuilds the register (pure) |
 | `source.ts` | Where the POs come from: this ERP's database, or the copy of the live ERP's POs (local trial) |
 | `google.ts` | OAuth 2.0 with a refresh token, `fetch` with retries; no Google library |
@@ -108,19 +131,20 @@ database. `--allow-removals` lets one sync through.
 
 ### One run
 
-1. Read the active POs (about 0.25 s).
+1. Read the POs saved since the last sync (with 10 minutes' overlap) in full, and of the others only the number. Every PO is
+   read in full once an hour, after a failed sync, on Sync Now, and when a row is missing from the sheet.
 2. Read the headings and the data rows from the sheet.
 3. Plan.
-4. Take out and insert rows, after a second look that none has moved. New rows take the format of the row below them.
-5. Write only the cells that differ, then the status line.
+4. Insert the new rows, after a second look that none has moved. New rows take the format of the row below them.
+5. Write only the cells that differ from the ERP and were not edited by hand, then the status line.
 
-About 3 s for 2,648 POs; the first fill takes about 7 s.
+1.3 to 2.4 s for 2,667 POs, nearly all of it Google's answer; the first fill takes about 7 s.
 
 ### Matching
 
-- A row is found by its hidden ERP Ref, or else by PO Number. Sorting, filtering and moving columns are all safe:
-  columns are found by their heading in row 3.
-- If a heading is renamed or deleted, the sync stops without writing anything and says so in row 2 and on the
+- A row is found by its hidden ERP Ref, or else by PO Number. Sorting, filtering, moving and renaming columns are all
+  safe: each column is found by its tag.
+- If a column is deleted, the sync stops without writing anything and says so in row 2 and on the
   status page.
 - If the sheet was re-sorted between the read and the write, the ERP Ref column shows it, and the sync runs again.
 
@@ -130,11 +154,11 @@ About 3 s for 2,648 POs; the first fill takes about 7 s.
   after the response:
   - save, Approve, Reject, Cancel, Hold, Close, Update Items, delete and the list's bulk actions;
   - Purchase Receipt submit and cancel, which move a PO's status.
-- **Every 5 minutes, and within 20 s of any PO change made elsewhere:** `npm run gsheet:sync -- --watch`. It
+- **Every 2 minutes, and within 20 s of any PO change made elsewhere:** `npm run gsheet:sync -- --watch`. It
   compares the count of POs and the newest `updated_at` every 20 s.
-- **By a scheduler, where the ERP runs on a server:** `GET /api/purchase/cron/gsheet` with `CRON_SECRET`, every 5 minutes.
-  While no PO has changed it reads one row and renews the "last synced" line; it works through every PO when one has
-  changed, and once an hour.
+- **By a scheduler, where the ERP runs on a server:** `GET /api/purchase/cron/gsheet` with `CRON_SECRET`, every 2
+  minutes (owner, 23-12-2026: "every 2–3 minutes"). While no PO has changed it reads a count and its own state and does not call
+  Google, except once in 10 minutes to renew the "last synced" line.
 - **Sync Now:** ERP › Buying › Purchase Order › ··· › **Google Sheet Register** (`/purchase/orders/google-sheet`).
   The page is the Procurement Manager's (the PURCHASE login) and an admin's alone (`mayOpenPoRegister`). It shows the connection, the sheet's link and the last 15 runs, with errors.
 
@@ -147,13 +171,22 @@ This is how a PO approved mid-sync still lands within seconds. Each run's outcom
 
 | What happens | Result |
 |---|---|
-| No internet, Google returns 5xx / 429 | Retried with growing waits. If it still fails, the run is recorded as failed; the next event or the 5-minute run catches up. |
+| No internet, Google returns 5xx / 429 | Retried with growing waits. If it still fails, the run is recorded as failed; the next event or the 2-minute run catches up. |
 | Authorisation expired or withdrawn (`invalid_grant`) | Status page: "run `npm run gsheet:connect` again". |
 | Sheet deleted, or access lost | Status page says so. `npm run gsheet:sync -- --new-sheet` makes a fresh sheet; the old one, if it still exists, is left untouched. |
 | A heading changed | Nothing is written. Row 2 and the status page name the heading to put back. |
 | Google not connected | The PO screens work exactly as before; the event hook does nothing. |
 
 In every case the sheet stays usable: the manager can keep typing in it, and row 2 shows how fresh it is.
+
+### The Google connection
+
+- **Nobody signs in to Google to use this.** The account was connected once; the ERP holds a refresh token and gets itself a new
+  hourly pass from it. Restarts and deployments change nothing: the token is in the server's settings, and the sheet's id and the
+  last sync are in the database.
+- **It has no end date:** the Google app is Internal to pacific-surfaces.com, so the 7-day limit of apps under test does not
+  apply. It ends only if the access is withdrawn (in that Google account, or by the Workspace admin), if the account or the
+  OAuth client is deleted, or after 6 months without a sync. Then the sheet stays as it is and the status page says to connect again.
 
 ## Setting it up (once)
 
@@ -187,7 +220,7 @@ trial sheet is filled from `data/google/live-pos.json` (gitignored), read from t
 - 60 of the 2,517, picked at random, were opened as well: all 11 values equal on every one.
 
 The sheet remembers its source (`purchase_settings`), so a PO saved on this computer does not reach the trial sheet. The
-status line gives the time of the copy. **The copy does not refresh itself:** the 5-minute and on-change syncs of live POs
+status line gives the time of the copy. **The copy does not refresh itself:** the 2-minute and on-change syncs of live POs
 begin when the code runs on the live ERP.
 
 ## Production (ready for review, 22-12-2026; not merged, not deployed)
@@ -198,8 +231,7 @@ The live version is a draft pull request, vmundra-pacific/Pacific-ERP#57 (branch
 - **Credentials** are server variables only (`GSHEET_OAUTH_CLIENT_ID`, `GSHEET_OAUTH_CLIENT_SECRET`,
   `GSHEET_OAUTH_REFRESH_TOKEN`, `GSHEET_ACCOUNT`). Without them it is off.
 - **The approved sheet is kept:** `GSHEET_SPREADSHEET_ID` names it; the server never makes a second one by itself.
-- **The 5-minute run** is a cron, `/api/purchase/cron/gsheet`. While no PO has changed it reads one row; it works through
-  every PO when one has changed, and once an hour. The same route is here, for a scheduler to call.
+- **The 2-minute run** is a cron, `/api/purchase/cron/gsheet` (`vercel.json`). The same route is here, for a scheduler to call.
 - **The Main ERP's own wiring** (its cron list, its door for schedulers, its View-as guard) is only in that pull request.
 - **No live copy:** it always reads the ERP's own database.
 

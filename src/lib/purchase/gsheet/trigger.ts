@@ -1,6 +1,6 @@
 // The register's event-driven sync (docs/17): every PO write that answered ok asks for a
 // sync after its response, so a PO approved in the ERP shows Approved in the Google Sheet
-// within seconds instead of waiting for the 5-minute run (owner, 18-12-2026).
+// within seconds instead of waiting for the 2-minute run (owner, 18-12-2026).
 //
 // Never in the way of the write itself: it runs inside next/server's after(), does nothing
 // while Google is not connected, and a failure is only recorded (status page, sheet row 2).
@@ -22,7 +22,7 @@ export function syncRegisterAfter(reason: string): void {
     try {
       const c = await googleConfigured();
       if (!c.client || !c.token) return;
-      await syncRegister(reason);
+      await syncRegister(reason, { changedOnly: true });
     } catch (e) {
       console.error("[gsheet] event sync failed", e);
     }

@@ -94,10 +94,10 @@ export function SheetSyncPanel(p: {
               is on the live ERP.
             </dd>
           ) : (
-            <dd>Seconds after a PO is saved, approved, rejected, cancelled or received here; every 5 minutes (npm run gsheet:sync -- --watch); and Sync Now.</dd>
+            <dd>Seconds after a PO is saved, approved, rejected, cancelled or received here; every 2 minutes (npm run gsheet:sync -- --watch); and Sync Now.</dd>
           )}
           <dt className="text-gray-500">Direction</dt>
-          <dd>One-way: ERP → sheet. Payment Status and Pending Amount are kept by hand in the sheet and never overwritten.</dd>
+          <dd>One-way: ERP → sheet. Every cell can be edited in the sheet: the edit stays there and never changes the ERP, and that cell is no longer updated from it.</dd>
         </dl>
         {last && !last.ok && (
           <p className="rounded-md border border-red-200 bg-red-50 p-3 text-red-800">

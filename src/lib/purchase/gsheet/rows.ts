@@ -1,7 +1,7 @@
 // One PO → its row of ERP values in the PO Tracking Register. Pure: the loader in
 // sync.ts reads the database, this decides what each cell says (docs/17).
 import { htmlToText } from "../html";
-import { DELIVERY_STATUS, type ColumnKey } from "./columns";
+import { DELIVERY_STATUS, type ColumnKey, type ManualKey } from "./columns";
 
 export type CellValue = string | number;
 
@@ -31,7 +31,7 @@ export interface RegisterSource {
   terms: string | null;
 }
 
-export type ErpKey = Exclude<ColumnKey, "slNo" | "paymentStatus" | "pendingAmount">;
+export type ErpKey = Exclude<ColumnKey, "slNo" | "syncState" | ManualKey>;
 export type ErpValues = Record<ErpKey, CellValue>;
 
 const DAY_MS = 86_400_000;

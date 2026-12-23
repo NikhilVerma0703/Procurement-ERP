@@ -3,7 +3,7 @@
 // Owner decision (18-12-2026; active POs only, latest first, 22-12-2026): every active Purchase
 // Order has one row in a Google Sheet in the Drive of procurement@pacific-surfaces.com; the ERP
 // refreshes its columns, the Procurement Manager keeps Payment Status and Pending Amount by
-// hand, and nothing typed in the sheet ever comes back into the ERP.
+// hand, Finance/Accounts keep Invoice Receipt Status (23-12-2026), and nothing typed in the sheet ever comes back into the ERP.
 //
 // A run: read the active POs (source.ts) → read the sheet (headings, rows) → planSync() decides
 // → take out and insert rows, write only the cells that differ → write the status line → check
@@ -13,27 +13,31 @@
 // still in the sheet within seconds. The outcome of every run is kept in purchase_settings
 // for the status page (/purchase/orders/google-sheet).
 //
-// The 5-minute job (onlyIfChanged) reads one small row while no PO has changed and only renews the
+// The 2-minute job (onlyIfChanged) reads one small row while no PO has changed and only renews the
 // "last synced" line; it works through every PO when one has changed, and once an hour (which also
 // puts right an ERP cell someone typed over). Server only.
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { db } from "../server/db";
 import {
+  COLUMN_TAG,
   FIRST_DATA_ROW,
   HEADER_ROW,
+  MANUAL_KEYS,
   REGISTER_COLUMNS,
   REGISTER_SHEET_ID,
   REGISTER_TAB,
   STATUS_ROW,
+  TRACKED_KEYS,
   columnLetter,
   quoteTab,
+  type ColumnKey,
 } from "./columns";
 import { googleConfigured, googleFetch, GoogleSheetError, loadToken } from "./google";
 import { newSpreadsheetBody, rebuildRequests, rowRequests, setupRequests, setupValues } from "./layout";
-import { columnMap, planSync, RegisterLayoutError, writeRanges, type ManualValues, type SyncCounts } from "./plan";
+import { columnMap, planSync, RegisterLayoutError, writeRanges, type ColumnTags, type ManualValues, type SyncCounts } from "./plan";
+import { isEdited, marksFromCell } from "./marks";
 import type { CellValue } from "./rows";
-import { isSharedNumber } from "./numbers";
 import { loadOrders, ordersFingerprint, type SourceKind } from "./source";
 
 const API = "https://sheets.googleapis.com/v4/spreadsheets";
@@ -42,8 +46,12 @@ const LOCK_KEY = "gsheet.poRegister.lock";
 /** A run that dies keeps the lease no longer than this. */
 const LEASE_MS = 4 * 60_000;
 const MAX_PASSES = 4;
-/** The 5-minute job works through every PO at least this often. */
+/** Every PO is read in full at least this often; in between only those saved since the last sync. */
 const FULL_EVERY_MS = 60 * 60_000;
+/** While no PO changes, the sheet's "last synced" line is renewed this often. */
+const LINE_EVERY_MS = 10 * 60_000;
+/** A PO saved in a transaction that ended just after the last look carries an earlier time than that look. */
+const OVERLAP_MS = 10 * 60_000;
 
 export interface RunRecord {
   at: string;
@@ -64,7 +72,9 @@ export interface RegisterState {
   source: SourceKind;
   /** ordersFingerprint() at the last good sync. */
   seen: string | null;
-  /** When the 5-minute job last found nothing to do. */
+  /** When every PO was last read in full. */
+  fullAt: string | null;
+  /** When the 2-minute job last renewed the line of a sheet it had nothing to do on. */
   checkedAt: string | null;
   /** What the manager had typed, by PO record id, from the start of a rebuild until its rows are back. */
   carried: Record<string, ManualValues> | null;
@@ -74,7 +84,7 @@ export interface RegisterState {
   runs: RunRecord[];
 }
 
-const EMPTY_STATE: RegisterState = { spreadsheetId: null, spreadsheetUrl: null, account: null, createdAt: null, source: "erp", seen: null, checkedAt: null, carried: null, lastOkAt: null, lastRun: null, runs: [] };
+const EMPTY_STATE: RegisterState = { spreadsheetId: null, spreadsheetUrl: null, account: null, createdAt: null, source: "erp", seen: null, fullAt: null, checkedAt: null, carried: null, lastOkAt: null, lastRun: null, runs: [] };
 
 export async function readRegisterState(): Promise<RegisterState> {
   const row = await db.purchaseSetting.findUnique({ where: { key: STATE_KEY }, select: { value: true } });
@@ -144,10 +154,19 @@ interface SheetProps {
 interface SpreadsheetMeta {
   spreadsheetId: string;
   spreadsheetUrl: string;
-  sheets: { properties: SheetProps }[];
+  sheets: { properties: SheetProps; data?: { columnMetadata?: { developerMetadata?: { metadataKey?: string; metadataValue?: string }[] }[] }[] }[];
 }
 
-const metaUrl = (id: string) => `${API}/${encodeURIComponent(id)}?fields=spreadsheetId,spreadsheetUrl,sheets.properties(sheetId,title,gridProperties)`;
+const metaUrl = (id: string) => `${API}/${encodeURIComponent(id)}?fields=spreadsheetId,spreadsheetUrl,sheets(properties(sheetId,title,gridProperties),data.columnMetadata.developerMetadata(metadataKey,metadataValue))`;
+
+/** Where the register's tagged columns are now, whatever their headings say. */
+function tagsOf(sheet: SpreadsheetMeta["sheets"][number] | undefined): ColumnTags {
+  const out: ColumnTags = {};
+  (sheet?.data?.[0]?.columnMetadata ?? []).forEach((c, i) => {
+    for (const m of c.developerMetadata ?? []) if (m.metadataKey === COLUMN_TAG) out[m.metadataValue as ColumnKey] ??= i;
+  });
+  return out;
+}
 
 async function batchUpdate(id: string, requests: unknown[]) {
   if (requests.length) await googleFetch(`${API}/${encodeURIComponent(id)}:batchUpdate`, { method: "POST", body: { requests } });
@@ -224,44 +243,57 @@ export interface SyncOptions {
   rebuild?: boolean;
   /** Where the sheet's POs come from, from now on. */
   source?: SourceKind;
-  /** Let this sync take out any number of rows. */
+  /** Let this sync mark any number of rows as gone, or change them (a person looked and says it is right). */
   allowRemovals?: boolean;
-  /** The 5-minute job: when no PO has changed, only renew the status line. */
+  /** The 2-minute job: nothing to do while no PO has changed, but for renewing the status line. */
   onlyIfChanged?: boolean;
+  /** Read in full only the POs saved since the last good sync, when that was within the hour. */
+  changedOnly?: boolean;
 }
 
 /**
- * Before a rebuild: what the manager typed, by PO record id. The heading row is looked for, since
- * an older layout may have it elsewhere. Refused when a column of the manager's own holds anything:
+ * Before a rebuild: what was typed by hand, by PO record id, cells of the ERP's columns included. Refused when a column of the manager's own holds anything:
  * the fresh tab would not have that column.
  */
-async function typedValues(id: string, tab: SheetProps, orders: { id: string; number: string }[]): Promise<Record<string, ManualValues>> {
+async function typedValues(id: string, tab: SheetProps, tagged: ColumnTags, orders: { id: string; number: string }[]): Promise<Record<string, ManualValues>> {
   const lastCol = columnLetter(Math.max(tab.gridProperties?.columnCount ?? 0, REGISTER_COLUMNS.length) - 1);
   const [rows] = await readValues(id, [`${quoteTab(tab.title)}!A1:${lastCol}${tab.gridProperties?.rowCount ?? 1000}`]);
-  const at = (rows ?? []).slice(0, 10).findIndex((r) => r.some((c) => String(c ?? "").trim() === "PO Number"));
-  if (at < 0) throw new RegisterLayoutError("The heading row was not found, so the sheet was not rebuilt.");
-  const cols = columnMap(rows![at]!);
+  const cols = columnMap(rows?.[HEADER_ROW - 1] ?? [], tagged);
   const known = new Set<number>(Object.values(cols));
   const byNumber = new Map(orders.map((o) => [o.number, o.id]));
   const out: Record<string, ManualValues> = {};
   const lost: string[] = [];
   const ids = new Set(orders.map((o) => o.id));
-  for (const r of rows!.slice(at + 1)) {
+  for (const r of rows!.slice(HEADER_ROW)) {
     if (r.some((v, i) => !known.has(i) && v !== "" && v !== null && v !== undefined)) {
       throw new RegisterLayoutError("The sheet has a column of your own with values in it, which a rebuild would lose. Nothing was changed.");
     }
-    const typed: ManualValues = { paymentStatus: (r[cols.paymentStatus] as CellValue) ?? "", pendingAmount: (r[cols.pendingAmount] as CellValue) ?? "" };
-    const blank = typed.paymentStatus === "" && typed.pendingAmount === "";
+    const marks = marksFromCell(r[cols.syncState]);
+    const typed: ManualValues = {};
+    for (const key of MANUAL_KEYS) if ((r[cols[key]] ?? "") !== "") typed[key] = r[cols[key]] as CellValue;
+    for (const key of TRACKED_KEYS) if (isEdited(r[cols[key]], marks[key])) typed[key] = (r[cols[key]] as CellValue) ?? "";
+    const blank = Object.keys(typed).length === 0;
     const ref = String(r[cols.erpRef] ?? "");
     const number = String(r[cols.poNumber] ?? "");
     const po = ids.has(ref) ? ref : byNumber.get(number);
-    // The row of an old PO cancelled or deleted since is kept for good: a rebuild has nothing to refill it from.
-    if (blank && (po || !isSharedNumber(number))) continue;
+    // The row of a PO cancelled or deleted since is kept for good, and a rebuild has nothing to refill it from.
+    if (po ? blank : blank && !ref && !number) continue;
     if (po) out[po] = typed;
     else lost.push(number || ref);
   }
-  if (lost.length) throw new RegisterLayoutError(`Rows that must stay, or hold payment details, would not be in the rebuilt sheet (${lost.slice(0, 5).join(", ")}). Nothing was changed.`);
+  if (lost.length) throw new RegisterLayoutError(`Rows that must stay, or hold details entered by hand, would not be in the rebuilt sheet (${lost.slice(0, 5).join(", ")}). Nothing was changed.`);
   return out;
+}
+
+const within = (at: string | null, ms: number, now: Date) => !!at && now.getTime() - Date.parse(at) < ms;
+
+/** Has the last sync, a good one, seen every PO as it is now, and all of them in full within the hour? */
+const nothingNew = (state: RegisterState, seen: string, now: Date) => !!state.lastRun?.ok && state.seen === seen && within(state.fullAt, FULL_EVERY_MS, now);
+
+/** From when on POs must be read in full again; null = all of them. */
+function changedSince(state: RegisterState, now: Date): Date | null {
+  const last = Date.parse(state.seen?.split("|")[1] ?? "");
+  return state.lastRun?.ok && Number.isFinite(last) && within(state.fullAt, FULL_EVERY_MS, now) ? new Date(last - OVERLAP_MS) : null;
 }
 
 async function runOnce(reason: string, opts: SyncOptions): Promise<SyncOutcome & { recheck?: boolean }> {
@@ -274,13 +306,13 @@ async function runOnce(reason: string, opts: SyncOptions): Promise<SyncOutcome &
     const source = opts.source ?? state.source;
     // Before the POs are read, so a PO saved meanwhile counts as a change next time.
     const { seen, takenAt } = await ordersFingerprint(source);
-    const lastOk = state.lastOkAt ? Date.parse(state.lastOkAt) : 0;
-    if (opts.onlyIfChanged && state.spreadsheetId && state.lastRun?.ok && state.lastRun.counts && state.seen === seen && started.getTime() - lastOk < FULL_EVERY_MS) {
+    if (opts.onlyIfChanged && state.spreadsheetId && state.lastRun?.counts && nothingNew(state, seen, started)) {
       await batchUpdate(state.spreadsheetId, [statusLineRequest(okStatusLine(started, state.lastRun.counts.erpOrders, takenAt))]);
       await writeState({ checkedAt: started.toISOString() });
       return { ok: true, unchanged: true, counts: state.lastRun.counts, ms: Date.now() - started.getTime(), spreadsheetUrl: state.spreadsheetUrl };
     }
-    const orders = await loadOrders(source);
+    let since = opts.changedOnly && source === "erp" && state.source === "erp" && !opts.rebuild && !state.carried && spreadsheetId ? changedSince(state, started) : null;
+    let orders = await loadOrders(source, since);
     if (!orders.active.length) throw new Error("The ERP gave no active Purchase Orders, so nothing was changed.");
     let carried = state.carried;
 
@@ -293,9 +325,9 @@ async function runOnce(reason: string, opts: SyncOptions): Promise<SyncOutcome &
     } else {
       meta = await googleFetch<SpreadsheetMeta>(metaUrl(spreadsheetId));
       if (opts.rebuild) {
-        const old = meta.sheets.find((s) => s.properties.sheetId === REGISTER_SHEET_ID)?.properties;
+        const old = meta.sheets.find((s) => s.properties.sheetId === REGISTER_SHEET_ID);
         // Kept in the database first: a rebuild cut short still gives them back at the next sync.
-        carried = { ...(carried ?? {}), ...(old ? await typedValues(spreadsheetId, old, orders.active) : {}) };
+        carried = { ...(carried ?? {}), ...(old ? await typedValues(spreadsheetId, old.properties, tagsOf(old), orders.active) : {}) };
         await writeState({ carried });
         await batchUpdate(spreadsheetId, rebuildRequests(meta.sheets.map((s) => s.properties.sheetId)));
         await writeValues(spreadsheetId, setupValues());
@@ -312,14 +344,23 @@ async function runOnce(reason: string, opts: SyncOptions): Promise<SyncOutcome &
     const lastCol = columnLetter(Math.max(register.gridProperties?.columnCount ?? 0, REGISTER_COLUMNS.length) - 1);
     const reg = quoteTab(registerTitle);
     const [headerRows, rows] = await readValues(spreadsheetId, [`${reg}!A${HEADER_ROW}:${lastCol}${HEADER_ROW}`, `${reg}!A${FIRST_DATA_ROW}:${lastCol}${rowCount}`]);
-    const plan = planSync({
-      header: headerRows![0] ?? [],
-      rows: rows ?? [],
-      erp: orders.active,
-      cancelled: orders.cancelled,
-      carried: carried ? new Map(Object.entries(carried)) : undefined,
-      allowRemovals: opts.allowRemovals,
-    });
+    const planNow = () =>
+      planSync({
+        header: headerRows![0] ?? [],
+        tagged: tagsOf(meta.sheets.find((s) => s.properties.sheetId === REGISTER_SHEET_ID)),
+        rows: rows ?? [],
+        erp: orders.active,
+        cancelled: orders.cancelled,
+        carried: carried ? new Map(Object.entries(carried)) : undefined,
+        allowRemovals: opts.allowRemovals,
+      });
+    let plan = planNow();
+    if (plan.needsValues) {
+      // A PO unchanged since the last sync has no row here (someone deleted it): it takes every PO after all.
+      since = null;
+      orders = await loadOrders(source);
+      plan = planNow();
+    }
 
     const refCol = columnLetter(plan.columns.erpRef);
     const refsNow = async (upTo: number) => {
@@ -345,7 +386,7 @@ async function runOnce(reason: string, opts: SyncOptions): Promise<SyncOutcome &
       data.push({ range: `${reg}!A${top}:${columnLetter(plan.width - 1)}${top + j - i - 1}`, values: plan.inserts.slice(i, j).map((r) => r.values) });
       i = j;
     }
-    for (const w of writeRanges(plan.writes, FIRST_DATA_ROW, plan.columns.slNo, columnLetter)) data.push({ range: `${reg}!${w.range}`, values: w.values });
+    for (const w of writeRanges(plan.writes, FIRST_DATA_ROW, [plan.columns.slNo, plan.columns.syncState], columnLetter)) data.push({ range: `${reg}!${w.range}`, values: w.values });
     const finished = new Date();
     data.push({ range: `${reg}!A${STATUS_ROW}`, values: [[okStatusLine(finished, orders.active.length, orders.takenAt)]] });
     await writeValues(spreadsheetId, data);
@@ -360,7 +401,7 @@ async function runOnce(reason: string, opts: SyncOptions): Promise<SyncOutcome &
     if (carried && !recheck) await writeState({ carried: null });
 
     const ms = Date.now() - started.getTime();
-    await recordRun({ at: finished.toISOString(), reason, ok: true, ms, counts: plan.counts }, { seen });
+    await recordRun({ at: finished.toISOString(), reason, ok: true, ms, counts: plan.counts }, since ? { seen } : { seen, fullAt: started.toISOString() });
     return { ok: true, counts: plan.counts, ms, spreadsheetUrl: meta.spreadsheetUrl, recheck };
   } catch (e) {
     const err = e as Error;
@@ -390,6 +431,16 @@ export async function syncRegister(reason: string, opts: SyncOptions = {}): Prom
   const conf = await googleConfigured();
   if (!conf.client || !conf.token) return { ok: false, skipped: true, error: "Google is not connected yet (npm run gsheet:connect)." };
 
+  // Every 2 minutes, and nearly always nothing new: two small reads, no write, no call to Google.
+  if (opts.onlyIfChanged) {
+    const now = new Date();
+    const state = await readRegisterState();
+    const { seen } = await ordersFingerprint(state.source);
+    if (nothingNew(state, seen, now) && (within(state.lastOkAt, LINE_EVERY_MS, now) || within(state.checkedAt, LINE_EVERY_MS, now))) {
+      return { ok: true, unchanged: true, counts: state.lastRun?.counts, spreadsheetUrl: state.spreadsheetUrl };
+    }
+  }
+
   // Take the lease, or hand this request to the sync that holds it.
   let seen: number | null = null;
   for (let attempt = 0; attempt < 3 && seen === null; attempt++) {
@@ -405,7 +456,7 @@ export async function syncRegister(reason: string, opts: SyncOptions = {}): Prom
   let askedAtEnd = false;
   try {
     for (let pass = 0; pass < MAX_PASSES; pass++) {
-      const r = await runOnce(pass === 0 ? reason : `${reason} (again: the ERP or the sheet changed meanwhile)`, pass === 0 ? opts : { allowRemovals: opts.allowRemovals });
+      const r = await runOnce(pass === 0 ? reason : `${reason} (again: the ERP or the sheet changed meanwhile)`, pass === 0 ? opts : { allowRemovals: opts.allowRemovals, changedOnly: opts.changedOnly });
       outcome = r;
       if (!r.ok) break;
       const now = await touchLease();
@@ -417,6 +468,6 @@ export async function syncRegister(reason: string, opts: SyncOptions = {}): Prom
     askedAtEnd = (await touchLease(true)) !== seen;
   }
   // Asked for in the last instant, after the final pass looked: once more, in the background.
-  if (askedAtEnd && outcome.ok) void syncRegister(`${reason} (queued)`).catch(() => undefined);
+  if (askedAtEnd && outcome.ok) void syncRegister(`${reason} (queued)`, { changedOnly: true }).catch(() => undefined);
   return outcome;
 }

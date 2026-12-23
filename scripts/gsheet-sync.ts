@@ -1,25 +1,25 @@
 // npm run gsheet:sync — the PO Tracking Register in Google Sheets (docs/17-google-sheet-register.md).
 //
 //   npm run gsheet:sync                  one sync now (the first one makes the sheet and fills it)
-//   npm run gsheet:sync -- --watch       keep it up to date while it runs: a full sync every 5 minutes,
+//   npm run gsheet:sync -- --watch       keep it up to date while it runs: a sync every 2 minutes,
 //                                        and within ~20 s of any PO change made outside the ERP's
 //                                        screens (the screens sync on their own, in seconds)
 //   npm run gsheet:sync -- --new-sheet   forget the current sheet and make a fresh one (the old one
 //                                        stays in Drive, untouched)
 //   npm run gsheet:sync -- --rebuild     lay the sheet out afresh, same link, keeping what was typed in
-//                                        Payment Status and Pending Amount
+//                                        Payment Status, Pending Amount and Invoice Receipt Status
 //   npm run gsheet:sync -- --live-copy   from now on fill it from the copy of the live ERP's POs in
 //                                        data/google/live-pos.json (the local trial, owner 22-12-2026)
 //   npm run gsheet:sync -- --from-erp    from now on fill it from this ERP's own database
-//   npm run gsheet:sync -- --allow-removals   let this one sync take many rows out (else refused)
+//   npm run gsheet:sync -- --allow-removals   let this one sync mark or change many rows at once (else refused)
 //
-// Local tooling (owner, 18-12-2026: build and test locally first). On the Main ERP the 5-minute run
+// Local tooling (owner, 18-12-2026: build and test locally first). On the Main ERP the 2-minute run
 // is a Vercel cron instead (docs/17 §Production). One-way: it never writes a PO.
 import { db } from "../src/lib/purchase/server/db";
 import { ordersFingerprint } from "../src/lib/purchase/gsheet/source";
 import { istStamp, syncRegister, type SyncOptions, type SyncOutcome } from "../src/lib/purchase/gsheet/sync";
 
-const FULL_EVERY_MS = 5 * 60_000;
+const FULL_EVERY_MS = 2 * 60_000;
 const LOOK_EVERY_MS = 20_000;
 
 function report(r: SyncOutcome) {
@@ -56,7 +56,7 @@ async function main() {
     process.exit(first.ok ? 0 : 1);
   }
 
-  console.log(`Watching: a full sync every ${FULL_EVERY_MS / 60_000} minutes, and on any PO change (looked at every ${LOOK_EVERY_MS / 1000} s). Ctrl+C stops.`);
+  console.log(`Watching: a sync every ${FULL_EVERY_MS / 60_000} minutes, and on any PO change (looked at every ${LOOK_EVERY_MS / 1000} s). Ctrl+C stops.`);
   let seen = (await ordersFingerprint("erp")).seen;
   let lastFull = Date.now();
   for (;;) {
@@ -68,7 +68,7 @@ async function main() {
         report(await syncRegister("PO change seen by the watcher"));
       } else if (Date.now() - lastFull >= FULL_EVERY_MS) {
         lastFull = Date.now();
-        report(await syncRegister("Every 5 minutes"));
+        report(await syncRegister("Every 2 minutes"));
       }
     } catch (e) {
       console.error(`${istStamp(new Date())}  ${(e as Error).message}`);

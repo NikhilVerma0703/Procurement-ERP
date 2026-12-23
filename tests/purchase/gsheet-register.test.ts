@@ -1,9 +1,10 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mayOpenPoRegister } from "@/lib/purchase/access";
-import { ERP_KEYS, FIRST_DATA_ROW, HEADER_ROW, REGISTER_COLUMNS, columnLetter, quoteTab } from "@/lib/purchase/gsheet/columns";
+import { COLUMN_TAG, ERP_KEYS, FIRST_DATA_ROW, HEADER_ROW, MANUAL_KEYS, REGISTER_COLUMNS, TRACKED_KEYS, columnLetter, quoteTab } from "@/lib/purchase/gsheet/columns";
 import { FONT, MONEY_PATTERN, newSpreadsheetBody, rebuildRequests, rowRequests, setupRequests, setupValues } from "@/lib/purchase/gsheet/layout";
-import { isActivePo, isRegisterPo, isSharedNumber, newestFirst, OWN_POS_SINCE, parsePoNumber, REGISTER_LOGIN } from "@/lib/purchase/gsheet/numbers";
+import { isEdited, markOf, marksFromCell, marksToCell } from "@/lib/purchase/gsheet/marks";
+import { isActivePo, isRegisterPo, newestFirst, OWN_POS_SINCE, parsePoNumber, REGISTER_LOGIN } from "@/lib/purchase/gsheet/numbers";
 import { columnMap, planSync, RegisterLayoutError, runsOf, sameValue, writeRanges, type ErpRow, type PlanInput, type SyncPlan } from "@/lib/purchase/gsheet/plan";
 import { deliveryStatusOf, deliveryTermsOf, paymentTermsOf, registerValues, serialToText, toSerial, type CellValue, type RegisterSource } from "@/lib/purchase/gsheet/rows";
 
@@ -179,17 +180,19 @@ describe("the sync plan", () => {
     sheet[1]![col("paymentStatus")] = "Partially Paid";
     sheet[1]![col("pendingAmount")] = 5000;
     const p = plan(sheet, [a, po(2661, { status: "To Receive and Bill" }), c]);
-    expect(p.writes.map((w) => REGISTER_COLUMNS[w.col]!.key).sort()).toEqual(["deliveryStatus", "poStatus"]);
+    expect(p.writes.map((w) => REGISTER_COLUMNS[w.col]!.key).sort()).toEqual(["deliveryStatus", "poStatus", "syncState"]);
     const after = apply(sheet, p);
     expect(after[1]![col("deliveryStatus")]).toBe("Approved");
     expect(after[1]![col("paymentStatus")]).toBe("Partially Paid");
     expect(after[1]![col("pendingAmount")]).toBe(5000);
   });
 
-  it("a value typed over an ERP column is put back from the ERP", () => {
+  it("a value typed over an ERP column stays (owner, 23-12-2026)", () => {
     const sheet = apply([], plan([], [a]));
     sheet[0]![col("supplierName")] = "typed by hand";
-    expect(plan(sheet, [a]).writes).toEqual([{ row: 0, col: col("supplierName"), value: a.values.supplierName }]);
+    const p = plan(sheet, [a]);
+    expect(p.writes).toEqual([]);
+    expect(p.counts).toMatchObject({ handEdited: 1, cellsChanged: 0 });
   });
 
   it("after the manager sorted the sheet: no row moves, every S. No. stays with its PO", () => {
@@ -217,18 +220,17 @@ describe("the sync plan", () => {
     expect(after[0]![col("paymentStatus")]).toBe("Not Paid");
   });
 
-  it("a cancelled PO's row goes and the numbers close up; with something typed in it, it stays and says so", () => {
-    const [a, b, c] = [po(2690), po(2691), po(2692)];
+  it("no PO's row is ever taken out: cancelled or deleted, it says so, keeps its values and the numbers close up (owner, 23-12-2026)", () => {
     const sheet = apply([], plan([], [a, b, c]));
-    expect(shown(apply(sheet, plan(sheet, [a, c], { cancelled: new Set([b.id]) })))).toEqual([[1, c.number], [2, a.number]]);
-
-    sheet[1]![col("pendingAmount")] = 0;
-    const p = plan(sheet, [a, c], { cancelled: new Set([b.id]) });
-    const after = apply(sheet, p);
-    expect(shown(after)).toEqual([[1, c.number], ["", b.number], [2, a.number]]);
-    expect(after[1]![col("deliveryStatus")]).toBe("Cancelled");
-    expect(after[1]![col("pendingAmount")]).toBe(0);
-    expect(apply(sheet, plan(sheet, [a, c]))[1]![col("deliveryStatus")]).toBe("Not in ERP");
+    for (const [cancelled, says] of [[new Set([b.id]), "Cancelled"], [undefined, "Not in ERP"]] as const) {
+      const p = plan(sheet, [a, c], { cancelled });
+      expect(p.removals).toEqual([]);
+      const after = apply(sheet, p);
+      expect(shown(after)).toEqual([[1, c.number], ["", b.number], [2, a.number]]);
+      expect(after[1]![col("deliveryStatus")]).toBe(says);
+      for (const key of ["date", "supplierName", "totalAmount", "paymentTerms", "supplierGstin"] as const) expect(after[1]![col(key)]).toBe(sheet[1]![col(key)]);
+      expect(plan(after, [a, c], { cancelled }).writes).toEqual([]);
+    }
   });
 
   it("a copied row goes; of two rows for one PO, the one typed in stays", () => {
@@ -244,13 +246,67 @@ describe("the sync plan", () => {
     const many = Array.from({ length: 60 }, (_, i) => po(i + 3001));
     const sheet = apply([], plan([], many));
     expect(() => plan(sheet, many.slice(0, 20))).toThrow(/wrong or an incomplete database/);
-    expect(apply(sheet, plan(sheet, many.slice(0, 20), { allowRemovals: true }))).toHaveLength(20);
-    expect(plan(sheet, many.slice(0, 55)).removals).toHaveLength(5);
+    // Asked for by a person, they are marked; not one row goes.
+    const marked = apply(sheet, plan(sheet, many.slice(0, 20), { allowRemovals: true }));
+    expect(marked).toHaveLength(60);
+    expect(marked.filter((r) => r[col("deliveryStatus")] === "Not in ERP")).toHaveLength(40);
+    expect(plan(sheet, many.slice(0, 55)).counts).toMatchObject({ removed: 0, notInErp: 5 });
+  });
+
+  it("a damaged database is refused: the supplier, amount, date or number of many POs never changes at once", () => {
+    const many = Array.from({ length: 60 }, (_, i) => po(i + 3001));
+    const sheet = apply([], plan([], many));
+    const spoilt = (n: number, over: Partial<RegisterSource>) => many.map((m, i) => (i < n ? po(i + 3001, over) : m));
+    for (const over of [{ supplierName: "x" }, { totalInr: 0 }, { supplierName: "" }, { transactionDate: new Date(Date.UTC(2000, 0, 1)) }]) {
+      expect(() => plan(sheet, spoilt(26, over))).toThrow(/damaged or the wrong database/);
+      expect(plan(sheet, spoilt(25, over)).counts.updatedRows).toBe(25);
+      expect(plan(sheet, spoilt(60, over), { allowRemovals: true }).counts.updatedRows).toBe(60);
+    }
+    // A day on which 40 POs are approved is an ordinary one.
+    expect(plan(sheet, spoilt(40, { status: "Completed" })).counts.updatedRows).toBe(40);
+  });
+
+  it("only the changed POs come with values: the same sheet as when every PO is read", () => {
+    const sheet = apply([], plan([], [a, b, c]));
+    sheet[2]![col("supplierName")] = "edited by hand";
+    const now = [a, po(2661, { status: "To Receive and Bill" }), c, po(2663)];
+    const light = now.map((e) => (e.id === "id2661" || e.id === "id2663" ? e : { ...e, values: null }));
+    const quick = planSync({ header: HEADER, rows: sheet, erp: light });
+    expect(quick.needsValues).toBe(false);
+    expect(apply(sheet, quick)).toEqual(apply(sheet, plan(sheet, now)));
+    // A row deleted by hand, or one without its marks: every PO must be read after all.
+    expect(planSync({ header: HEADER, rows: sheet.slice(1), erp: light }).needsValues).toBe(true);
+    const bare = sheet.map((r) => [...r]);
+    bare[0]![col("syncState")] = "";
+    expect(planSync({ header: HEADER, rows: bare, erp: light }).needsValues).toBe(true);
   });
 
   it("a rebuilt sheet gets back what the manager had typed", () => {
     const sheet = apply([], plan([], [a, b, c], { carried: new Map([[b.id, { paymentStatus: "Advance Paid", pendingAmount: 1200.5 }]]) }));
     expect(sheet.map((r) => [r[col("paymentStatus")], r[col("pendingAmount")]])).toEqual([["", ""], ["Advance Paid", 1200.5], ["", ""]]);
+  });
+
+  it("Invoice Receipt Status: blank on a new PO, and Finance's Yes / No outlives every kind of sync (owner, 23-12-2026)", () => {
+    const sheet = apply([], plan([], [a, b, c]));
+    expect(sheet.map((r) => r[col("invoiceReceipt")])).toEqual(["", "", ""]);
+    sheet[0]![col("invoiceReceipt")] = "Yes";
+    sheet[1]![col("invoiceReceipt")] = "No";
+    sheet[1]![col("paymentStatus")] = "50% by NEFT, balance after inspection";
+    const p = plan(sheet, [a, po(2661, { status: "To Receive and Bill" }), c, po(2663)]);
+    for (const w of p.writes) expect(MANUAL_KEYS).not.toContain(REGISTER_COLUMNS[w.col]!.key);
+    const after = apply(sheet, p);
+    expect(after.map((r) => [r[col("poNumber")], r[col("invoiceReceipt")], r[col("paymentStatus")]])).toEqual([
+      ["PUR-ORD/26-27/02663", "", ""], [c.number, "Yes", ""], [b.number, "No", "50% by NEFT, balance after inspection"], [a.number, "", ""],
+    ]);
+    // A later PO with nothing but a Yes against it is not taken out when it is cancelled.
+    const later = apply([], plan([], [po(2690), po(2691)]));
+    later[0]![col("invoiceReceipt")] = "Yes";
+    const kept = plan(later, [po(2690)], { cancelled: new Set(["id2691"]) });
+    expect(kept.removals).toEqual([]);
+    expect(apply(later, kept)[0]![col("invoiceReceipt")]).toBe("Yes");
+    // Over a rebuild, also from values put aside before the column existed.
+    const rebuilt = apply([], plan([], [a, b], { carried: new Map([[a.id, { invoiceReceipt: "No" }], [b.id, { paymentStatus: "Paid", pendingAmount: 0 }]]) }));
+    expect(rebuilt.map((r) => MANUAL_KEYS.map((k) => r[col(k)]))).toEqual([["Paid", 0, ""], ["", "", "No"]]);
   });
 
   it("columns are found by heading: a column the manager inserted does not shift the writes, and its notes keep a row", () => {
@@ -279,13 +335,119 @@ describe("the sync plan", () => {
 
   it("writes go as few ranges: S. No. down the column, the rest along the row", () => {
     const at = (row: number, c: number, value: CellValue) => ({ row, col: c, value });
-    expect(writeRanges([at(0, 0, 2), at(1, 0, 3), at(4, 0, 6), at(0, 9, "Approved"), at(0, 10, "To Bill"), at(3, 3, "X")], FIRST_DATA_ROW, 0, columnLetter)).toEqual([
+    expect(writeRanges([at(0, 0, 2), at(1, 0, 3), at(4, 0, 6), at(0, 9, "Approved"), at(0, 10, "To Bill"), at(3, 3, "X")], FIRST_DATA_ROW, [0], columnLetter)).toEqual([
       { range: "A4:A5", values: [[2], [3]] },
       { range: "A8", values: [[6]] },
       { range: "J4:K4", values: [["Approved", "To Bill"]] },
       { range: "D7", values: [["X"]] },
     ]);
     expect(runsOf([3, 4, 5, 9])).toEqual([[3, 6], [9, 10]]);
+  });
+});
+
+describe("every cell can be edited, and the edit stays in the sheet (owner, 23-12-2026)", () => {
+  const po = (serial: number, over: Partial<RegisterSource> = {}) => erpRow({ id: `id${serial}`, number: `PUR-ORD/26-27/0${serial}`, ...over });
+  /** The same PO with every value changed in the ERP. */
+  const changed = (serial: number) =>
+    po(serial, {
+      number: `PUR-ORD/26-27/0${serial}-1`, supplierName: "Other Supplier", totalInr: 99, status: "Closed", workflowState: "Rejected", supplierGstin: "33ZZZZZ9999Z1Z9",
+      paymentTermsTemplate: "60 DAYS", termsTemplate: "2 WEEKS", transactionDate: new Date(Date.UTC(2026, 11, 1)), scheduleDate: new Date(Date.UTC(2027, 0, 9)),
+    });
+
+  it("each visible cell of a row, edited one at a time: the edit outlives every sync, the rest of the row follows the ERP", () => {
+    for (const key of [...TRACKED_KEYS, ...MANUAL_KEYS]) {
+      for (const typed of ["my own text", 777, ""]) {
+        const sheet = apply([], plan([], [po(2690), po(2691)]));
+        sheet[1]![col(key)] = typed;
+        // Nothing new; then the PO changed in every value and a new one on top; then nothing new again.
+        let now = apply(sheet, plan(sheet, [po(2690), po(2691)]));
+        const erp = [changed(2690), po(2691), po(2692)];
+        const p = plan(now, erp);
+        now = apply(now, p);
+        now = apply(now, plan(now, erp));
+        const where = `${key} = ${JSON.stringify(typed)}`;
+        expect(now[2]![col(key)], where).toBe(typed);
+        for (const other of ERP_KEYS) if (other !== key) expect(now[2]![col(other)], `${where}: ${other}`).toBe(changed(2690).values[other as keyof ErpRow["values"]]);
+        expect(plan(now, erp).writes, where).toEqual([]);
+        expect(now).toHaveLength(3);
+      }
+    }
+  });
+
+  it("a whole row edited stays as typed, and none of it is in what the sync returns to the ERP: it returns nothing", () => {
+    const sheet = apply([], plan([], [po(2690)]));
+    REGISTER_COLUMNS.forEach((c, i) => c.filler !== "hidden" && (sheet[0]![i] = `edited ${i}`));
+    const p = plan(sheet, [changed(2690)]);
+    expect(p.writes.filter((w) => REGISTER_COLUMNS[w.col]!.filler !== "hidden")).toEqual([]);
+    expect(p.counts.handEdited).toBe(TRACKED_KEYS.length);
+    expect(Object.keys(p).sort()).toEqual(["columns", "counts", "inserts", "needsValues", "refsAfter", "removals", "width", "writes"]);
+  });
+
+  it("an edited cell follows the ERP again once it says the same as the ERP", () => {
+    let now = apply([], plan([], [po(2690)]));
+    now[0]![col("totalAmount")] = 5;
+    now = apply(now, plan(now, [po(2690, { totalInr: 1700 })]));
+    expect(now[0]![col("totalAmount")]).toBe(5);
+    now[0]![col("totalAmount")] = 1700;
+    now = apply(now, plan(now, [po(2690, { totalInr: 1700 })]));
+    expect(apply(now, plan(now, [po(2690, { totalInr: 1800 })]))[0]![col("totalAmount")]).toBe(1800);
+  });
+
+  it("a row with an edit in it is never taken out; a cancelled PO's edited Delivery Status stays as typed", () => {
+    const sheet = apply([], plan([], [po(2690), po(2691), po(2692)]));
+    sheet[0]![col("poNumber")] = "see 02690";
+    sheet[1]![col("deliveryStatus")] = "Delivered";
+    const p = plan(sheet, [po(2690)], { cancelled: new Set(["id2691", "id2692"]) });
+    expect(p.removals).toEqual([]);
+    const now = apply(sheet, p);
+    expect([now[0]![col("poNumber")], now[0]![col("deliveryStatus")]]).toEqual(["see 02690", "Cancelled"]);
+    expect(now[1]![col("deliveryStatus")]).toBe("Delivered");
+    expect(plan(now, [po(2690)], { cancelled: new Set(["id2691", "id2692"]) }).writes).toEqual([]);
+  });
+
+  it("a row someone typed for themselves is left alone", () => {
+    const own: CellValue[] = new Array(HEADER.length).fill("");
+    own[col("poNumber")] = "Cash purchase";
+    own[col("totalAmount")] = 450;
+    const sheet = [own, ...apply([], plan([], [po(2690)]))];
+    const now = apply(sheet, plan(sheet, [po(2690), po(2691)]));
+    expect(now.find((r) => r[col("poNumber")] === "Cash purchase")).toEqual(own);
+    expect(now).toHaveLength(3);
+  });
+
+  it("sorting moves the marks with their row", () => {
+    const sheet = apply([], plan([], [po(2690), po(2691)]));
+    sheet[0]![col("supplierName")] = "mine";
+    const now = apply(sheet.reverse(), plan(sheet, [changed(2690), po(2691, { supplierName: "New Name" })]));
+    expect(now.map((r) => r[col("supplierName")])).toEqual(["Other Supplier", "mine"]);
+  });
+
+  it("over a rebuild an edited cell comes back, and still counts as edited", () => {
+    const now = apply([], plan([], [po(2690)], { carried: new Map([["id2690", { supplierName: "mine", deliveryTerms: "", paymentStatus: "Paid" }]]) }));
+    const later = apply(now, plan(now, [changed(2690)]));
+    expect([later[0]![col("supplierName")], later[0]![col("deliveryTerms")], later[0]![col("paymentStatus")], later[0]![col("totalAmount")]]).toEqual(["mine", "", "Paid", 99]);
+  });
+
+  it("headings can be edited: a tagged column is found whatever it is called and wherever it stands", () => {
+    const sheet = apply([], plan([], [po(2690)]));
+    const tagged = Object.fromEntries(REGISTER_COLUMNS.map((c, i) => [c.key, i]));
+    const header = HEADER.map((_, i) => (i % 2 ? "" : `My heading ${i}`));
+    const p = plan(sheet, [changed(2690)], { header, tagged });
+    expect(apply(sheet, p)[0]![col("supplierName")]).toBe("Other Supplier");
+    // A deleted column has neither its tag nor its heading: nothing is written.
+    const { deliveryTerms: _gone, ...left } = tagged;
+    expect(() => plan(sheet, [po(2690)], { header, tagged: left })).toThrow(/Row 3 .*Delivery Terms/);
+  });
+
+  it("the marks: one for each filled column, blank for blank, a number to the paisa", () => {
+    const marks = Object.fromEntries(TRACKED_KEYS.map((k, i) => [k, markOf(`v${i}`)]));
+    expect(marksFromCell(marksToCell(marks))).toEqual(marks);
+    expect(Object.keys(marks)).toHaveLength(11);
+    expect(marksFromCell(undefined)).toEqual({});
+    expect([markOf(undefined), markOf(null)]).toEqual([markOf(""), markOf("")]);
+    expect(markOf(1652.001)).toBe(markOf(1652));
+    expect(markOf("1652")).not.toBe(markOf(1652));
+    expect([isEdited("", undefined), isEdited("x", undefined), isEdited("x", markOf("x")), isEdited("", markOf("x"))]).toEqual([false, true, false, true]);
   });
 });
 
@@ -345,11 +507,6 @@ describe("whose POs (owner, 23-12-2026)", () => {
     expect(() => plan(sheet, many.slice(0, 20))).toThrow(/wrong or an incomplete database/);
   });
 
-  it("old numbers: up to 02681 of the shared count, amended or not", () => {
-    expect(["PUR-ORD/26-27/02681", "PUR-ORD/25-26/00001", "PUR-ORD/25-26/02015-1"].map(isSharedNumber)).toEqual([true, true, true]);
-    expect(["PUR-ORD/26-27/02682", "PUR-ORD/27-28/00001", "PUR-ORD/24-25/00012", "", "x"].map(isSharedNumber)).toEqual([false, false, false, false, false]);
-  });
-
   it("goes by the login the server stamped: the form cannot send one, and both the loader and the save say so", () => {
     const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
     expect(src("src/lib/purchase/gsheet/source.ts")).toContain("all.filter(isRegisterPo)");
@@ -359,20 +516,39 @@ describe("whose POs (owner, 23-12-2026)", () => {
 });
 
 describe("the sheet's layout", () => {
-  it("keeps the owner's ten columns first, in order, then the three added and the hidden key", () => {
+  it("keeps the owner's ten columns first, in order, then Invoice Receipt Status, the three added and the hidden key", () => {
     expect(HEADER).toEqual([
       "Sl. No.", "Date", "PO Number", "Supplier Name", "Total Amount (INR)", "Payment Terms", "Delivery Terms", "Payment Status", "Pending Amount (INR)", "Delivery Status",
-      "PO Status", "Supplier GSTIN", "Expected Delivery Date", "ERP Ref",
+      "Invoice Receipt Status", "PO Status", "Supplier GSTIN", "Expected Delivery Date", "ERP Ref", "ERP Sync",
     ]);
-    expect(REGISTER_COLUMNS.filter((c) => c.filler === "manual").map((c) => c.key)).toEqual(["paymentStatus", "pendingAmount"]);
-    expect(ERP_KEYS).not.toContain("paymentStatus");
-    expect(ERP_KEYS).not.toContain("pendingAmount");
+    expect(REGISTER_COLUMNS.filter((c) => c.filler === "manual").map((c) => c.key)).toEqual(["paymentStatus", "pendingAmount", "invoiceReceipt"]);
+    for (const key of MANUAL_KEYS) expect(ERP_KEYS).not.toContain(key);
+  });
+
+  it("one dropdown only: Yes / No, nothing else, under Invoice Receipt Status (owner, 23-12-2026)", () => {
+    type Rule = { range: { startRowIndex: number; endRowIndex?: number; startColumnIndex: number; endColumnIndex: number }; rule: { condition: { type: string; values: { userEnteredValue: string }[] }; strict: boolean; showCustomUi?: boolean } };
+    const rules = (setupRequests() as { setDataValidation?: Rule }[]).flatMap((r) => (r.setDataValidation ? [r.setDataValidation] : []));
+    const lists = rules.filter((r) => r.rule.condition.type !== "NUMBER_GREATER_THAN_EQ");
+    expect(lists).toHaveLength(1);
+    expect(lists[0]!.range).toEqual({ sheetId: 0, startRowIndex: FIRST_DATA_ROW - 1, startColumnIndex: col("invoiceReceipt"), endColumnIndex: col("invoiceReceipt") + 1 });
+    expect(lists[0]!.rule).toMatchObject({ condition: { type: "ONE_OF_LIST", values: [{ userEnteredValue: "Yes" }, { userEnteredValue: "No" }] }, strict: true, showCustomUi: true });
+    expect(rules.some((r) => r.range.startColumnIndex <= col("paymentStatus") && r.range.endColumnIndex > col("paymentStatus"))).toBe(false);
+    expect(JSON.stringify(setupRequests())).not.toMatch(/Not Paid|Advance Paid|Partially Paid|Fully Paid/);
+  });
+
+  it("no cell is protected; every column carries its tag; only the last two are hidden (owner, 23-12-2026)", () => {
+    const req = setupRequests() as Record<string, { developerMetadata?: { metadataKey: string; metadataValue: string; location: { dimensionRange: { startIndex: number } } }; range?: { startIndex: number; endIndex: number }; fields?: string }>[];
+    expect(JSON.stringify(req)).not.toContain("rotectedRange");
+    const tags = req.flatMap((r) => (r.createDeveloperMetadata ? [r.createDeveloperMetadata.developerMetadata!] : []));
+    expect(tags.map((t) => [t.metadataKey, t.metadataValue, t.location.dimensionRange.startIndex])).toEqual(REGISTER_COLUMNS.map((c, i) => [COLUMN_TAG, c.key, i]));
+    const hidden = req.flatMap((r) => (r.updateDimensionProperties?.fields === "hiddenByUser" ? [r.updateDimensionProperties.range!] : []));
+    expect(hidden.map((h) => REGISTER_COLUMNS.slice(h.startIndex, h.endIndex).map((c) => c.key))).toEqual([["erpRef", "syncState"]]);
   });
 
   it("one tab, three rows above the POs (title, status, headings), larger text (owner, 22-12-2026)", () => {
     expect(newSpreadsheetBody().sheets.map((s) => s.properties.title)).toEqual(["PO Register"]);
     expect([HEADER_ROW, FIRST_DATA_ROW]).toEqual([3, 4]);
-    expect(setupValues().map((v) => v.range)).toEqual(["'PO Register'!A1", "'PO Register'!A2", "'PO Register'!A3:N3"]);
+    expect(setupValues().map((v) => v.range)).toEqual(["'PO Register'!A1", "'PO Register'!A2", "'PO Register'!A3:P3"]);
     expect(setupValues()[2]!.values[0]).toEqual(HEADER);
     expect(JSON.stringify([setupRequests(), setupValues()])).not.toMatch(/Corrections|Guide|BLUE|YELLOW/);
     expect(Math.min(FONT.cell, FONT.heading, FONT.status)).toBeGreaterThan(10);
@@ -398,7 +574,7 @@ describe("the sheet's layout", () => {
   });
 });
 
-describe("the register's page, its 5-minute job and its one way (docs/17)", () => {
+describe("the register's page, its 2-minute job and its one way (docs/17)", () => {
   const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
   const DIR = "src/lib/purchase/gsheet";
 
@@ -413,7 +589,8 @@ describe("the register's page, its 5-minute job and its one way (docs/17)", () =
     const route = src("src/app/api/purchase/cron/gsheet/route.ts");
     expect(route).toContain("if (!authorised(req))");
     expect(route).toContain("if (!secret) return false;");
-    expect(route).toContain("onlyIfChanged: true");
+    expect(route).toContain("onlyIfChanged: true, changedOnly: true");
+    expect(src(`${DIR}/trigger.ts`)).toContain("changedOnly: true");
   });
 
   it("nothing in it writes anything but its own rows in purchase_settings", () => {

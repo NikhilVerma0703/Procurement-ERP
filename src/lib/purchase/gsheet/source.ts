@@ -15,13 +15,13 @@ import path from "node:path";
 import { PO_STATUS_KEYS, labelOf } from "../orders/labels";
 import { db } from "../server/db";
 import { isRegisterPo } from "./numbers";
-import type { ErpRow } from "./plan";
+import type { ErpEntry } from "./plan";
 import { registerValues, type RegisterSource } from "./rows";
 
 export type SourceKind = "erp" | "snapshot";
 
 export interface RegisterOrders {
-  active: ErpRow[];
+  active: ErpEntry[];
   /** Record ids of the cancelled POs, where the source knows them. */
   cancelled: Set<string>;
   /** When the POs were read, for a snapshot; null = just now, from the database. */
@@ -33,14 +33,24 @@ const SNAPSHOT_FILE = path.join("data", "google", "live-pos.json");
 const WORKFLOW = { CREATED: "Created", APPROVED: "Approved", REJECTED: "Rejected" } as const;
 const DOCSTATUS = { DRAFT: "Draft", SUBMITTED: "Submitted", CANCELLED: "Cancelled" } as const;
 
-const pick = (all: RegisterSource[], takenAt: Date | null): RegisterOrders => ({
-  active: all.filter(isRegisterPo).map((s) => ({ id: s.id, number: s.number, values: registerValues(s) })),
-  cancelled: new Set(all.filter((s) => s.docStatus === "Cancelled").map((s) => s.id)),
-  takenAt,
-});
+/** What says which PO it is and whose, without its values. */
+type LightPo = Pick<RegisterSource, "id" | "number" | "docStatus" | "createdBy" | "createdAt">;
 
-async function fromDatabase(): Promise<RegisterOrders> {
+/** `every`: all the POs, when `read` holds only those saved lately; the others come without values. */
+const pick = (read: RegisterSource[], takenAt: Date | null, every: LightPo[] | null = null): RegisterOrders => {
+  const full = new Map(read.map((s) => [s.id, s]));
+  const all: LightPo[] = every ? every.map((p) => full.get(p.id) ?? p) : read;
+  return {
+    active: all.filter(isRegisterPo).map((s) => ({ id: s.id, number: s.number, values: full.has(s.id) ? registerValues(full.get(s.id)!) : null })),
+    cancelled: new Set(all.filter((s) => s.docStatus === "Cancelled").map((s) => s.id)),
+    takenAt,
+  };
+};
+
+/** With `since`, only the POs saved from then on are read in full, of the others just which they are (owner, 23-12-2026). */
+async function fromDatabase(since: Date | null): Promise<RegisterOrders> {
   const pos = await db.purchaseOrder.findMany({
+    where: since ? { updatedAt: { gte: since } } : undefined,
     select: {
       id: true,
       number: true,
@@ -61,6 +71,7 @@ async function fromDatabase(): Promise<RegisterOrders> {
       paymentSchedule: { select: { paymentTermName: true }, orderBy: { idx: "asc" } },
     },
   });
+  const every = since ? await db.purchaseOrder.findMany({ select: { id: true, number: true, docStatus: true, createdBy: true, createdAt: true } }) : null;
   return pick(
     pos.map((p) => ({
       id: p.id,
@@ -84,12 +95,13 @@ async function fromDatabase(): Promise<RegisterOrders> {
       terms: p.terms,
     })),
     null,
+    every && every.map((p) => ({ ...p, docStatus: DOCSTATUS[p.docStatus] })),
   );
 }
 
 /**
  * Changes whenever a PO is added, deleted or saved (updated_at moves on every PO write). One small
- * row read, so the 5-minute job need not read every PO to learn that nothing happened.
+ * row read, so the 2-minute job need not read every PO to learn that nothing happened.
  */
 export async function ordersFingerprint(kind: SourceKind): Promise<{ seen: string; takenAt: Date | null }> {
   if (kind === "snapshot") {
@@ -117,4 +129,5 @@ async function fromSnapshot(): Promise<RegisterOrders> {
   );
 }
 
-export const loadOrders = (kind: SourceKind): Promise<RegisterOrders> => (kind === "snapshot" ? fromSnapshot() : fromDatabase());
+/** `since`: only the POs saved from then on come with their values (a copy of the live ERP always comes whole). */
+export const loadOrders = (kind: SourceKind, since: Date | null = null): Promise<RegisterOrders> => (kind === "snapshot" ? fromSnapshot() : fromDatabase(since));

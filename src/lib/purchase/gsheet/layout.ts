@@ -3,12 +3,14 @@
 // afterwards the sync only inserts rows (which take the format of the row below them),
 // takes rows out and writes values.
 // 22-12-2026, owner: one tab, no legend line, larger text in every cell.
+// 23-12-2026, owner: every cell can be edited, so no protected ranges; one dropdown only, Yes / No under Invoice Receipt Status; Payment Status is plain text.
 import {
+  COLUMN_TAG,
   DELIVERY_STATUS,
   FIRST_DATA_ROW,
   HEADER_ROW,
+  INVOICE_RECEIPT_CHOICES,
   OLD_SHEET_IDS,
-  PAYMENT_STATUS_CHOICES,
   REGISTER_COLUMNS,
   REGISTER_SHEET_ID,
   REGISTER_TAB,
@@ -44,10 +46,6 @@ const COLOR = {
   approved: [rgb("#D4EDDA"), rgb("#1B5E20")],
   rejected: [rgb("#F8D7DA"), rgb("#8B1A1A")],
   cancelled: [rgb("#E5E7EB"), rgb("#4B5563")],
-  paid: [rgb("#D4EDDA"), rgb("#1B5E20")],
-  partly: [rgb("#FFF0C2"), rgb("#7A5200")],
-  advance: [rgb("#DCEBFA"), rgb("#1F4E79")],
-  unpaid: [rgb("#F8D7DA"), rgb("#8B1A1A")],
 } as const;
 
 /** Text sizes in points (the first layout had 15 / 9 / 10 / 10; owner, 22-12-2026: larger). */
@@ -56,7 +54,7 @@ const ROW_PX = { title: 54, status: 30, heading: 60, data: 32 } as const;
 
 const R = REGISTER_SHEET_ID;
 const COLS = REGISTER_COLUMNS.length;
-/** The visible columns (the last, ERP Ref, is hidden): title rows span these. */
+/** The visible columns (the last two, ERP Ref and ERP Sync, are hidden): title rows span these. */
 const VISIBLE = REGISTER_COLUMNS.filter((c) => c.filler !== "hidden").length;
 const idx = (key: ColumnKey) => REGISTER_COLUMNS.findIndex((c) => c.key === key);
 
@@ -194,7 +192,7 @@ export function setupRequests(): unknown[] {
   });
   req.push(rowHeight(R, TITLE_ROW, ROW_PX.title), rowHeight(R, STATUS_ROW, ROW_PX.status), rowHeight(R, HEADER_ROW, ROW_PX.heading), rowHeight(R, FIRST_DATA_ROW, ROW_PX.data));
 
-  // Headings: blue where the ERP fills the column, yellow where the manager does.
+  // Headings: blue where the ERP fills the column, yellow where it is kept by hand.
   REGISTER_COLUMNS.forEach((c, i) => {
     const manual = c.filler === "manual";
     req.push({
@@ -231,7 +229,7 @@ export function setupRequests(): unknown[] {
     });
     req.push(colWidth(R, i, c.width));
   });
-  req.push({ updateDimensionProperties: { range: { sheetId: R, dimension: "COLUMNS", startIndex: idx("erpRef"), endIndex: idx("erpRef") + 1 }, properties: { hiddenByUser: true }, fields: "hiddenByUser" } });
+  req.push({ updateDimensionProperties: { range: { sheetId: R, dimension: "COLUMNS", startIndex: VISIBLE, endIndex: COLS }, properties: { hiddenByUser: true }, fields: "hiddenByUser" } });
 
   // Borders: a strong line under the headings, light grid over the data.
   req.push({ updateBorders: { range: range(R, HEADER_ROW - 1, HEADER_ROW, 0, COLS), top: solid(COLOR.headerBorder), bottom: solid(COLOR.headerBorder, "SOLID_MEDIUM"), left: solid(COLOR.headerBorder), right: solid(COLOR.headerBorder), innerVertical: solid(COLOR.border) } });
@@ -246,11 +244,6 @@ export function setupRequests(): unknown[] {
   req.push(textRule(R, status, DELIVERY_STATUS.cancelled, COLOR.cancelled));
   req.push(textRule(R, status, DELIVERY_STATUS.notInErp, COLOR.cancelled, { strikethrough: true }));
   req.push(textRule(R, status, DELIVERY_STATUS.duplicate, COLOR.cancelled, { italic: true }));
-  const pay = [range(R, dataRow0, undefined, idx("paymentStatus"), idx("paymentStatus") + 1)];
-  req.push(textRule(R, pay, "Fully Paid", COLOR.paid));
-  req.push(textRule(R, pay, "Partially Paid", COLOR.partly));
-  req.push(textRule(R, pay, "Advance Paid", COLOR.advance));
-  req.push(textRule(R, pay, "Not Paid", COLOR.unpaid));
   const striped = REGISTER_COLUMNS.map((c, i) => ({ c, i })).filter(({ c }) => c.filler !== "manual").map(({ i }) => range(R, dataRow0, undefined, i, i + 1));
   req.push({
     addConditionalFormatRule: {
@@ -264,15 +257,16 @@ export function setupRequests(): unknown[] {
     },
   });
 
-  // The manager's columns: a suggestion list for Payment Status, a number for Pending Amount (warnings, not refusals).
+  // The columns kept by hand: Yes or No and nothing else for Invoice Receipt Status, a number for Pending Amount
+  // (a warning, not a refusal), anything at all for Payment Status.
   req.push({
     setDataValidation: {
-      range: range(R, dataRow0, undefined, idx("paymentStatus"), idx("paymentStatus") + 1),
+      range: range(R, dataRow0, undefined, idx("invoiceReceipt"), idx("invoiceReceipt") + 1),
       rule: {
-        condition: { type: "ONE_OF_LIST", values: PAYMENT_STATUS_CHOICES.map((v) => ({ userEnteredValue: v })) },
-        strict: false,
+        condition: { type: "ONE_OF_LIST", values: INVOICE_RECEIPT_CHOICES.map((v) => ({ userEnteredValue: v })) },
+        strict: true,
         showCustomUi: true,
-        inputMessage: "Kept by you: pick from the list or type your own. The sync never changes it.",
+        inputMessage: "Kept by Finance/Accounts: pick Yes or No. The sync never changes it.",
       },
     },
   });
@@ -283,16 +277,11 @@ export function setupRequests(): unknown[] {
     },
   });
 
-  // Everything the sync fills: a warning before anyone types there. The range starts at row 1,
-  // not at the first data row: a row inserted at a range's very top pushes the range down
-  // instead of joining it (seen on the first sheet, 22-12-2026: only its last row was covered).
-  const warn = (r: GridRange, description: string) => req.push({ addProtectedRange: { protectedRange: { range: r, description, warningOnly: true } } });
-  for (const [c0, c1] of runsOf(REGISTER_COLUMNS.flatMap((c, i) => (c.filler === "manual" ? [] : [i])))) {
-    warn(range(R, 0, undefined, c0, c1), "Filled from the Procurement ERP: a value typed here is overwritten at the next sync. Change it in the ERP instead.");
-  }
-  for (const [c0, c1] of runsOf(REGISTER_COLUMNS.flatMap((c, i) => (c.filler === "manual" ? [i] : [])))) {
-    warn(range(R, 0, HEADER_ROW, c0, c1), `Headings: the sync finds its columns by the headings in row ${HEADER_ROW}.`);
-  }
+  // A tag on every column, by which the sync finds it: its heading can then be edited like any other cell.
+  REGISTER_COLUMNS.forEach((c, i) => {
+    const location = { dimensionRange: { sheetId: R, dimension: "COLUMNS", startIndex: i, endIndex: i + 1 } };
+    req.push({ createDeveloperMetadata: { developerMetadata: { metadataKey: COLUMN_TAG, metadataValue: c.key, location, visibility: "DOCUMENT" } } });
+  });
 
   req.push({ setBasicFilter: { filter: { range: range(R, HEADER_ROW - 1, FIRST_DATA_ROW, 0, COLS) } } });
 
