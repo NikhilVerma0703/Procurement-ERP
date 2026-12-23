@@ -11,13 +11,16 @@
 //     typed over one is put back.
 //   - The manager's columns (Payment Status, Pending Amount) are never written for a row that
 //     is already there; a new row starts with them blank.
-//   - A row whose PO is no longer active (cancelled, or deleted in the ERP), or that repeats
+//   - A PO another login made after 23-12-2026 is not in `erp` (numbers.ts), so it never gets a row.
+//   - The rows of that day and before are never taken out: a PO cancelled or deleted since keeps its
+//     row, which says so and loses its Sl. No. (owner, 23-12-2026).
+//   - A later row whose PO is no longer active (cancelled, or deleted in the ERP), or that repeats
 //     another row's PO, is taken out. When the manager typed something in it, it stays, says
 //     why in Delivery Status, and loses its Sl. No.: nothing typed is ever lost.
-//   - A sync that would take out many rows at once stops instead: that is a wrong or empty
+//   - A sync that would take out, or mark as gone, many rows at once stops instead: that is a wrong or empty
 //     database, not a day's work.
 import { DELIVERY_STATUS, ERP_KEYS, HEADER_ROW, REGISTER_COLUMNS, type ColumnKey } from "./columns";
-import { newestFirst } from "./numbers";
+import { isSharedNumber, newestFirst } from "./numbers";
 import type { CellValue, ErpKey, ErpValues } from "./rows";
 
 export interface ErpRow {
@@ -185,18 +188,20 @@ export function planSync(input: PlanInput): SyncPlan {
     const ref = str(cell(r, "erpRef"));
     const num = str(cell(r, "poNumber"));
     if (!ref && !num) return;
-    if (!typedIn(r)) {
+    const duplicate = erpById.has(ref) || erpNumbers.has(num);
+    const stays = typedIn(r) || (!duplicate && (!num || isSharedNumber(num)));
+    if (!stays) {
       removals.push(i);
       return;
     }
-    const duplicate = erpById.has(ref) || erpNumbers.has(num);
     if (duplicate) duplicates++;
     else notInErp++;
     keptStatus.set(i, duplicate ? DELIVERY_STATUS.duplicate : input.cancelled?.has(ref) ? DELIVERY_STATUS.cancelled : DELIVERY_STATUS.notInErp);
   });
-  if (!input.allowRemovals && removals.length > MAX_REMOVALS && removals.length > input.rows.length * 0.02) {
+  const leaving = removals.length + [...keptStatus].filter(([i, says]) => str(cell(input.rows[i], "deliveryStatus")) !== says).length;
+  if (!input.allowRemovals && leaving > MAX_REMOVALS && leaving > input.rows.length * 0.02) {
     throw new RegisterLayoutError(
-      `This sync would take ${removals.length} of the register's ${input.rows.length} rows out, because their POs are not among the ${input.erp.length} active POs it was given. ` +
+      `This sync would take ${leaving} of the register's ${input.rows.length} rows out or mark them as gone, because their POs are not among the ${input.erp.length} active POs it was given. ` +
         "That looks like the wrong or an incomplete database, so nothing was changed.",
     );
   }

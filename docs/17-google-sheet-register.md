@@ -2,7 +2,8 @@
 
 **Owner decision, 18-12-2026.** The Procurement Manager no longer copies PO details into Excel. The ERP keeps
 a Google Sheet, **PACIFIC ENGINEERED SURFACES – PURCHASE ORDER TRACKING REGISTER**, in the Drive of
-`procurement@pacific-surfaces.com`. It has one row for every **active** Purchase Order, the latest on top.
+`procurement@pacific-surfaces.com`. It has one row per **active** Purchase Order, the latest on top;
+since 23-12-2026 it takes in only the POs made with the Procurement Manager's login (below).
 
 - **One-way:** ERP → sheet. Nothing typed in the sheet ever changes the ERP (confirmed by the owner, 18-12-2026).
 - **The old ERPNext had no such feature.** It was added at the owner's request; the scope table is otherwise unchanged.
@@ -22,6 +23,21 @@ a Google Sheet, **PACIFIC ENGINEERED SURFACES – PURCHASE ORDER TRACKING REGIST
   3 Rejected). The owner's figure of 2,662 is the latest PO's *number*, not a count: 14 numbers in the series do not
   exist, 01514 exists only as a cancelled PO, and 02568 exists in both years (2,662 − 14 − 1 + 1 = 2,648).
 - **Order:** PO number, latest first. S. No. follows it, so a new PO is 1 and every other number moves up by one.
+
+## Whose POs (owner, 23-12-2026)
+
+Two logins raise POs in Buying: the Procurement Manager's (`procurement@pacific-surfaces.com`) and the one that runs the
+whole Procurement ERP, Buying and Stock. The sheet is the Procurement Manager's, so:
+
+- **From 23-12-2026 17:08 IST on, a new PO comes in only if it was made with the Procurement Manager's login.** Another
+  login's new PO never gets a row, not even when the Procurement Manager approves it.
+- **By the account, not by a name.** `createdBy` is the email of the signed-in login. The server stamps it when the PO is
+  first saved (`orders/save.ts`); the form cannot send or change it. The rule is `isRegisterPo()` in `numbers.ts`.
+- **Every PO in the sheet by then stays,** whoever made it: 2,667 on the live ERP, the latest 02681. Those rows go on
+  following the ERP (an old PO approved today says Approved). When such a PO is cancelled or deleted, its row stays too: it
+  loses its S. No. and says Cancelled or Not in ERP.
+- **An amended PO is a new PO,** made by whoever amended it.
+- **If that login's email is ever changed,** change `REGISTER_LOGIN` in `numbers.ts` with it.
 
 ## The sheet
 
@@ -67,18 +83,20 @@ optional extra columns the owner allowed.
 
 ### When a PO stops being active
 
+This is about POs made since 23-12-2026; the older rows always stay (above).
+
 A cancelled or deleted PO's row is taken out and the numbers close up. If the manager had typed anything in that row
 (Payment Status, Pending Amount, or a column of their own), the row stays, without a S. No., and Delivery Status says
 Cancelled or Not in ERP. Nothing typed is ever lost.
 
-A sync that would take out more than 25 rows and 2% of the sheet stops instead: that is a wrong or incomplete
+A sync that would take out, or mark as gone, more than 25 rows and 2% of the sheet stops instead: that is a wrong or incomplete
 database. `--allow-removals` lets one sync through.
 
 ## How the sync works (`src/lib/purchase/gsheet/`)
 
 | File | What it does |
 |---|---|
-| `numbers.ts` | Which POs are active, and their order (pure) |
+| `numbers.ts` | Which POs, whose, and their order (pure) |
 | `columns.ts` | The columns, rows and headings (pure) |
 | `rows.ts` | One PO → its row: status mapping, delivery and payment terms, dates as Google serials (pure) |
 | `plan.ts` | `planSync()`: given the sheet as read and the ERP's POs, works out the rows to add and take out and the cells that differ (pure; `tests/purchase/gsheet-register.test.ts`) |

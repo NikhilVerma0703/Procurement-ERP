@@ -12,6 +12,9 @@ export interface RegisterSource {
   transactionDate: Date;
   scheduleDate: Date | null;
   supplierName: string;
+  /** The login that made the PO, and when: whose POs the sheet takes in (numbers.ts). */
+  createdBy: string | null;
+  createdAt: Date;
   /** Grand Total in INR: a PO in another currency at its exchange rate. */
   totalInr: number;
   /** ERPNext status label: Draft, To Receive and Bill, … */

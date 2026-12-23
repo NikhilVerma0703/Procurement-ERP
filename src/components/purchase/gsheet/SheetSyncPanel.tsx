@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, ExternalLink, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { syncNowAction } from "@/app/purchase/orders/google-sheet/actions";
+import { REGISTER_LOGIN } from "@/lib/purchase/gsheet/numbers";
 
 export interface RunView {
   at: string;
@@ -75,7 +76,7 @@ export function SheetSyncPanel(p: {
             <li>
               Run <code className="rounded bg-gray-100 px-1">npm run gsheet:connect</code> and sign in as {p.expectedAccount}.
             </li>
-            <li>Come back here and press Sync Now: the first sync makes the sheet and fills it with every active PO.</li>
+            <li>Come back here and press Sync Now: the first sync makes the sheet and fills it.</li>
           </ol>
         )}
         {p.connected && p.account && p.account !== p.expectedAccount && (
@@ -85,7 +86,7 @@ export function SheetSyncPanel(p: {
           <dt className="text-gray-500">Last synced</dt>
           <dd>{p.upToDateAt ?? "Never"}</dd>
           <dt className="text-gray-500">Purchase orders in it</dt>
-          <dd>The active ones: not cancelled, numbered from April 2025 on. The latest PO is S. No. 1.</dd>
+          <dd>Every active PO up to 23-12-2026. From then on, only the POs made with the login {REGISTER_LOGIN}. The latest PO is S. No. 1.</dd>
           <dt className="text-gray-500">How it stays up to date</dt>
           {p.liveCopy ? (
             <dd>

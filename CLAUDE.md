@@ -27,7 +27,7 @@ npm run topup:xlsx -- --xlsx <export.xlsx> --sheets <dir>   # top up from a newe
 npm run import:erpnext  # load the newest backup in data/erpnext-backup (another machine's DB: --target <host>)
 npm run rename:fy -- --apply  # after every import: documents renamed to their own date's financial year (owner, 30-11-2026; without --apply it reports)
 npm run gsheet:connect  # one-time Google sign-in (procurement@pacific-surfaces.com) for the PO Tracking Register (docs/17)
-npm run gsheet:sync -- --watch  # PO Tracking Register (active POs, latest = S. No. 1): sync now, then every 5 min and on any PO change (one-way ERP → Google Sheet)
+npm run gsheet:sync -- --watch  # PO Tracking Register (active POs; since 23-12-2026 only those made with the Procurement Manager's login; latest = S. No. 1): sync now, then every 5 min and on any PO change (one-way ERP → Google Sheet)
 npm run verify:erpnext  # read-only: does the database still equal the backup?
 npm run merge:sql  # rebuild merge/ for the Main ERP after any schema change
 npm run export:data -- --out "<folder>"  # every record as readable Excel, by the old menus (company data: outside the repo)

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mayOpenPoRegister } from "@/lib/purchase/access";
 import { ERP_KEYS, FIRST_DATA_ROW, HEADER_ROW, REGISTER_COLUMNS, columnLetter, quoteTab } from "@/lib/purchase/gsheet/columns";
 import { FONT, MONEY_PATTERN, newSpreadsheetBody, rebuildRequests, rowRequests, setupRequests, setupValues } from "@/lib/purchase/gsheet/layout";
-import { isActivePo, newestFirst, parsePoNumber } from "@/lib/purchase/gsheet/numbers";
+import { isActivePo, isRegisterPo, isSharedNumber, newestFirst, OWN_POS_SINCE, parsePoNumber, REGISTER_LOGIN } from "@/lib/purchase/gsheet/numbers";
 import { columnMap, planSync, RegisterLayoutError, runsOf, sameValue, writeRanges, type ErpRow, type PlanInput, type SyncPlan } from "@/lib/purchase/gsheet/plan";
 import { deliveryStatusOf, deliveryTermsOf, paymentTermsOf, registerValues, serialToText, toSerial, type CellValue, type RegisterSource } from "@/lib/purchase/gsheet/rows";
 
@@ -29,6 +29,8 @@ function source(over: Partial<RegisterSource> = {}): RegisterSource {
     paymentTermsTemplate: "100% Advance Payment",
     paymentScheduleTerms: ["100% Advance Payment"],
     termsTemplate: "Immediate",
+    createdBy: REGISTER_LOGIN,
+    createdAt: new Date("2026-12-24T05:00:00Z"),
     terms: "<p>As per the Quotations - 7 -13-Oct-26</p>",
     ...over,
   };
@@ -216,6 +218,7 @@ describe("the sync plan", () => {
   });
 
   it("a cancelled PO's row goes and the numbers close up; with something typed in it, it stays and says so", () => {
+    const [a, b, c] = [po(2690), po(2691), po(2692)];
     const sheet = apply([], plan([], [a, b, c]));
     expect(shown(apply(sheet, plan(sheet, [a, c], { cancelled: new Set([b.id]) })))).toEqual([[1, c.number], [2, a.number]]);
 
@@ -238,7 +241,7 @@ describe("the sync plan", () => {
   });
 
   it("a wrong or empty database is refused: many rows never leave at once unless asked for", () => {
-    const many = Array.from({ length: 60 }, (_, i) => po(i + 1));
+    const many = Array.from({ length: 60 }, (_, i) => po(i + 3001));
     const sheet = apply([], plan([], many));
     expect(() => plan(sheet, many.slice(0, 20))).toThrow(/wrong or an incomplete database/);
     expect(apply(sheet, plan(sheet, many.slice(0, 20), { allowRemovals: true }))).toHaveLength(20);
@@ -283,6 +286,75 @@ describe("the sync plan", () => {
       { range: "D7", values: [["X"]] },
     ]);
     expect(runsOf([3, 4, 5, 9])).toEqual([[3, 6], [9, 10]]);
+  });
+});
+
+describe("whose POs (owner, 23-12-2026)", () => {
+  const OTHER = "other.login@example.com";
+  const made = (createdAt: string, createdBy: string | null, over: Partial<RegisterSource> = {}) => source({ createdAt: new Date(createdAt), createdBy, ...over });
+  const before = "2026-12-23T07:52:00Z";
+  const after = "2026-12-24T05:00:00Z";
+  const old = (serial: number, over: Partial<RegisterSource> = {}) => erpRow({ id: `old${serial}`, number: `PUR-ORD/26-27/0${serial}`, createdBy: OTHER, createdAt: new Date(before), ...over });
+
+  it("a new PO comes in only when it was made with the Procurement Manager's login", () => {
+    expect(isRegisterPo(made(after, "procurement@pacific-surfaces.com"))).toBe(true);
+    expect(isRegisterPo(made(after, " Procurement@Pacific-Surfaces.com "))).toBe(true);
+    for (const who of [OTHER, "third.login@example.com", "procurement@example.com", "xprocurement@pacific-surfaces.com", "Procurement Manager", "", null]) {
+      expect(isRegisterPo(made(after, who)), String(who)).toBe(false);
+    }
+  });
+
+  it("every active PO made by then stays in, whoever made it; a cancelled or 2024-25 one is still out", () => {
+    for (const who of [OTHER, "third.login@example.com", null]) expect(isRegisterPo(made(before, who))).toBe(true);
+    expect(isRegisterPo(made(before, OTHER, { docStatus: "Cancelled" }))).toBe(false);
+    expect(isRegisterPo(made(before, REGISTER_LOGIN, { number: "PUR-ORD/24-25/00012" }))).toBe(false);
+    expect(isRegisterPo(made(new Date(OWN_POS_SINCE.getTime() - 1).toISOString(), OTHER))).toBe(true);
+    expect(isRegisterPo(made(OWN_POS_SINCE.toISOString(), OTHER))).toBe(false);
+  });
+
+  it("an old PO amended by the other login is a new PO of that login", () => {
+    expect(isRegisterPo(made(after, OTHER, { number: "PUR-ORD/26-27/02650-1" }))).toBe(false);
+    expect(isRegisterPo(made(after, REGISTER_LOGIN, { number: "PUR-ORD/26-27/02650-1" }))).toBe(true);
+  });
+
+  it("the other login's old PO goes on following the ERP, and its typed payment details stay", () => {
+    const sheet = apply([], plan([], [old(2664, { workflowState: "Created", docStatus: "Draft", status: "Draft" }), old(2663)]));
+    sheet[0]![col("paymentStatus")] = "Advance Paid";
+    const p = plan(sheet, [old(2664), old(2663)]);
+    expect(p.counts).toMatchObject({ added: 0, removed: 0, updatedRows: 1 });
+    const now = apply(sheet, p);
+    expect(now[0]![col("deliveryStatus")]).toBe("Approved");
+    expect(now[0]![col("paymentStatus")]).toBe("Advance Paid");
+  });
+
+  it("an old PO cancelled or deleted since keeps its row, marked, once and for all", () => {
+    const sheet = apply([], plan([], [old(2664), old(2663), old(2662)]));
+    const p = plan(sheet, [old(2664), old(2662)], { cancelled: new Set(["old2663"]) });
+    expect(p.removals).toEqual([]);
+    const now = apply(sheet, p);
+    expect(shown(now)).toEqual([[1, "PUR-ORD/26-27/02664"], ["", "PUR-ORD/26-27/02663"], [2, "PUR-ORD/26-27/02662"]]);
+    expect(now[1]![col("deliveryStatus")]).toBe("Cancelled");
+    expect(now[1]![col("totalAmount")]).toBe(sheet[1]![col("totalAmount")]);
+    expect(plan(now, [old(2664), old(2662)], { cancelled: new Set(["old2663"]) }).writes).toEqual([]);
+    expect(apply(sheet, plan(sheet, [old(2664), old(2662)]))[1]![col("deliveryStatus")]).toBe("Not in ERP");
+  });
+
+  it("a wrong database cannot mark the old rows as gone either", () => {
+    const many = Array.from({ length: 60 }, (_, i) => old(1001 + i));
+    const sheet = apply([], plan([], many));
+    expect(() => plan(sheet, many.slice(0, 20))).toThrow(/wrong or an incomplete database/);
+  });
+
+  it("old numbers: up to 02681 of the shared count, amended or not", () => {
+    expect(["PUR-ORD/26-27/02681", "PUR-ORD/25-26/00001", "PUR-ORD/25-26/02015-1"].map(isSharedNumber)).toEqual([true, true, true]);
+    expect(["PUR-ORD/26-27/02682", "PUR-ORD/27-28/00001", "PUR-ORD/24-25/00012", "", "x"].map(isSharedNumber)).toEqual([false, false, false, false, false]);
+  });
+
+  it("goes by the login the server stamped: the form cannot send one, and both the loader and the save say so", () => {
+    const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    expect(src("src/lib/purchase/gsheet/source.ts")).toContain("all.filter(isRegisterPo)");
+    expect(src("src/lib/purchase/orders/save.ts")).toContain("createdBy: user.email,");
+    expect(src("src/lib/purchase/orders/form-schema.ts")).not.toMatch(/createdBy|createdAt/);
   });
 });
 

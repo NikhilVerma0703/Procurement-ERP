@@ -42,3 +42,30 @@ export function isActivePo(po: { number: string; docStatus: string }): boolean {
   const n = parsePoNumber(po.number);
   return !n || n.year >= FIRST_ACTIVE_YEAR;
 }
+
+// WHOSE POs (owner, 23-12-2026). Two logins raise POs in Buying: the Procurement Manager's, and the one that
+// runs the whole Procurement ERP (Buying and Stock). The sheet is the Procurement Manager's, so from this change
+// on it takes in only the POs made while signed in with his login. What was in it by then stays, whoever
+// made it, and goes on following the ERP (docs/17).
+
+/** The Procurement Manager's login. */
+export const REGISTER_LOGIN = "procurement@pacific-surfaces.com";
+
+/** 23-12-2026 17:08:13 IST: the sheet then held every active PO of the live ERP, 02681 the latest. */
+export const OWN_POS_SINCE = new Date("2026-12-23T11:38:13.465Z");
+const LAST_SHARED_SERIAL = 2681;
+
+/**
+ * Does the sheet take this PO in? By the account that made it: `createdBy` is the signed-in login's email, stamped
+ * by the server as the PO is first saved (orders/save.ts) and never by the form. An amended PO is a new PO,
+ * made by whoever amended it.
+ */
+export function isRegisterPo(po: { number: string; docStatus: string; createdBy: string | null; createdAt: Date }): boolean {
+  return isActivePo(po) && (po.createdAt < OWN_POS_SINCE || (po.createdBy ?? "").trim().toLowerCase() === REGISTER_LOGIN);
+}
+
+/** A PO number of the shared days: its row is never taken out, not even when the PO is cancelled or deleted. */
+export function isSharedNumber(number: string): boolean {
+  const n = parsePoNumber(number);
+  return !!n && n.year >= FIRST_ACTIVE_YEAR && seriesOf(n.year) === 26 && n.serial <= LAST_SHARED_SERIAL;
+}

@@ -14,7 +14,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { PO_STATUS_KEYS, labelOf } from "../orders/labels";
 import { db } from "../server/db";
-import { isActivePo } from "./numbers";
+import { isRegisterPo } from "./numbers";
 import type { ErpRow } from "./plan";
 import { registerValues, type RegisterSource } from "./rows";
 
@@ -34,7 +34,7 @@ const WORKFLOW = { CREATED: "Created", APPROVED: "Approved", REJECTED: "Rejected
 const DOCSTATUS = { DRAFT: "Draft", SUBMITTED: "Submitted", CANCELLED: "Cancelled" } as const;
 
 const pick = (all: RegisterSource[], takenAt: Date | null): RegisterOrders => ({
-  active: all.filter(isActivePo).map((s) => ({ id: s.id, number: s.number, values: registerValues(s) })),
+  active: all.filter(isRegisterPo).map((s) => ({ id: s.id, number: s.number, values: registerValues(s) })),
   cancelled: new Set(all.filter((s) => s.docStatus === "Cancelled").map((s) => s.id)),
   takenAt,
 });
@@ -52,6 +52,8 @@ async function fromDatabase(): Promise<RegisterOrders> {
       status: true,
       workflowState: true,
       docStatus: true,
+      createdBy: true,
+      createdAt: true,
       supplierGstin: true,
       terms: true,
       termsTemplate: { select: { code: true } },
@@ -73,6 +75,8 @@ async function fromDatabase(): Promise<RegisterOrders> {
       status: labelOf(PO_STATUS_KEYS, p.status),
       workflowState: WORKFLOW[p.workflowState],
       docStatus: DOCSTATUS[p.docStatus],
+      createdBy: p.createdBy,
+      createdAt: p.createdAt,
       supplierGstin: p.supplierGstin,
       paymentTermsTemplate: p.paymentTermsTemplate?.code ?? null,
       paymentScheduleTerms: p.paymentSchedule.map((s) => s.paymentTermName ?? ""),
@@ -96,7 +100,7 @@ export async function ordersFingerprint(kind: SourceKind): Promise<{ seen: strin
   return { seen: `${r?.n ?? 0}|${r?.m?.toISOString() ?? ""}`, takenAt: null };
 }
 
-type SnapshotRow = Omit<RegisterSource, "transactionDate" | "scheduleDate"> & { transactionDate: string; scheduleDate: string | null };
+type SnapshotRow = Omit<RegisterSource, "transactionDate" | "scheduleDate" | "createdAt"> & { transactionDate: string; scheduleDate: string | null; createdAt: string };
 
 async function fromSnapshot(): Promise<RegisterOrders> {
   let file: { takenAt: string; rows: SnapshotRow[] };
@@ -105,8 +109,10 @@ async function fromSnapshot(): Promise<RegisterOrders> {
   } catch {
     throw new Error(`The copy of the live ERP's POs (${SNAPSHOT_FILE}) cannot be read. The sheet keeps what it has.`);
   }
+  // Without it, another login's new PO could not be told from the Procurement Manager's.
+  if (file.rows.some((r) => !r.createdAt)) throw new Error(`The copy of the live ERP's POs (${SNAPSHOT_FILE}) does not say who made each PO. The sheet keeps what it has.`);
   return pick(
-    file.rows.map((r) => ({ ...r, transactionDate: new Date(r.transactionDate), scheduleDate: r.scheduleDate ? new Date(r.scheduleDate) : null })),
+    file.rows.map((r) => ({ ...r, createdAt: new Date(r.createdAt), transactionDate: new Date(r.transactionDate), scheduleDate: r.scheduleDate ? new Date(r.scheduleDate) : null })),
     new Date(file.takenAt),
   );
 }

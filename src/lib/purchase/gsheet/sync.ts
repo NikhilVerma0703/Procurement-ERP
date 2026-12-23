@@ -33,6 +33,7 @@ import { googleConfigured, googleFetch, GoogleSheetError, loadToken } from "./go
 import { newSpreadsheetBody, rebuildRequests, rowRequests, setupRequests, setupValues } from "./layout";
 import { columnMap, planSync, RegisterLayoutError, writeRanges, type ManualValues, type SyncCounts } from "./plan";
 import type { CellValue } from "./rows";
+import { isSharedNumber } from "./numbers";
 import { loadOrders, ordersFingerprint, type SourceKind } from "./source";
 
 const API = "https://sheets.googleapis.com/v4/spreadsheets";
@@ -250,14 +251,16 @@ async function typedValues(id: string, tab: SheetProps, orders: { id: string; nu
       throw new RegisterLayoutError("The sheet has a column of your own with values in it, which a rebuild would lose. Nothing was changed.");
     }
     const typed: ManualValues = { paymentStatus: (r[cols.paymentStatus] as CellValue) ?? "", pendingAmount: (r[cols.pendingAmount] as CellValue) ?? "" };
-    if (typed.paymentStatus === "" && typed.pendingAmount === "") continue;
+    const blank = typed.paymentStatus === "" && typed.pendingAmount === "";
     const ref = String(r[cols.erpRef] ?? "");
     const number = String(r[cols.poNumber] ?? "");
     const po = ids.has(ref) ? ref : byNumber.get(number);
+    // The row of an old PO cancelled or deleted since is kept for good: a rebuild has nothing to refill it from.
+    if (blank && (po || !isSharedNumber(number))) continue;
     if (po) out[po] = typed;
     else lost.push(number || ref);
   }
-  if (lost.length) throw new RegisterLayoutError(`Payment details are typed against POs that would not be in the rebuilt sheet (${lost.slice(0, 5).join(", ")}). Nothing was changed.`);
+  if (lost.length) throw new RegisterLayoutError(`Rows that must stay, or hold payment details, would not be in the rebuilt sheet (${lost.slice(0, 5).join(", ")}). Nothing was changed.`);
   return out;
 }
 
