@@ -210,6 +210,8 @@ state offers. `access.ts` decides who:
   - Quantity cannot go below what was received.
   - A rate cannot take the amount below what was billed.
   - A new row takes the item's defaults.
+  - Each row's SGST %, CGST % and IGST % can be typed here too (procurement, 07-12-2026: the tax of an approved PO could not
+    be changed). A row whose GST is not touched keeps it as it was. First made on the live ERP, brought here on 23-12-2026.
   - Then everything is recomputed, the payment schedule included.
 - **Duplicate.** It copies everything except Frappe's no-copy fields (status, payment schedule, print heading, received
   and billed quantities).

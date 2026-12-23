@@ -190,3 +190,18 @@ describe("a tax row's Amount typed", () => {
     expect(typedTax(140, [item({ addonGst: NINE })])?.message).toMatch(/is incorrect/);
   });
 });
+
+describe("Update Items on a submitted PO carries the row's GST (procurement, 07-12-2026)", () => {
+  it("the dialog sends SGST, CGST and IGST %, and the server types them on the row", async () => {
+    const { readFileSync } = await import("node:fs");
+    const server = readFileSync("src/lib/purchase/orders/transitions.ts", "utf8").replace(/\r\n/g, "\n");
+    expect(server).toMatch(/gst: z\s*\.object\(\{\s*igst: z\.number\(\)\.min\(0/);
+    expect(server).toMatch(/v\.scheduleDate === r\.scheduleDate && r\.gst === undefined;/);
+    expect(server).toMatch(/\{ addonGst: g && \{ \.\.\.g, igstAmt: 0, cgstAmt: 0, sgstAmt: 0, basis: 0 \} \}/);
+    expect(server.match(/\.\.\.typedGst\(r\.gst\)/g)?.length).toBe(2);
+    const dialog = readFileSync("src/components/purchase/form/UpdateItemsDialog.tsx", "utf8").replace(/\r\n/g, "\n");
+    expect(dialog).toMatch(/\["sgst", "SGST %"\], \["cgst", "CGST %"\], \["igst", "IGST %"\]/);
+    // Typed rates leave basis 0, so each amount is the new row amount x its rate.
+    expect(typedAddonGst(1000, { igst: 0, igstAmt: 0, cgst: 9, cgstAmt: 0, sgst: 9, sgstAmt: 0, basis: 0 })).toMatchObject({ cgstAmt: 90, sgstAmt: 90 });
+  });
+});

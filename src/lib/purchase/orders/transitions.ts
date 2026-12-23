@@ -382,6 +382,19 @@ export const updateItemsSchema = z.array(
     conversionFactor: z.number().nonnegative().default(0),
     qty: z.number(),
     rate: z.number(),
+    /**
+     * The row's GST typed in the dialog (procurement, 07-12-2026: the tax of an approved PO could not
+     * be changed). Absent: kept as it is; null: from the Item Tax Template again. Rates only: each
+     * amount is the row amount × its rate (calc/addon.ts typedAddonGst, basis 0).
+     */
+    gst: z
+      .object({
+        igst: z.number().min(0, "IGST % cannot be negative"),
+        cgst: z.number().min(0, "CGST % cannot be negative"),
+        sgst: z.number().min(0, "SGST % cannot be negative"),
+      })
+      .nullable()
+      .optional(),
   }),
 );
 export type UpdateItemsRow = z.input<typeof updateItemsSchema>[number];
@@ -410,6 +423,8 @@ export async function updateOrderItems(user: PurchaseUser, req: ActionRequest, r
   }
 
   const items: typeof values.items = [];
+  const typedGst = (g: NonNullable<UpdateItemsRow["gst"]> | null | undefined) =>
+    g === undefined ? {} : { addonGst: g && { ...g, igstAmt: 0, cgstAmt: 0, sgstAmt: 0, basis: 0 } };
   for (const [k, r] of rows.entries()) {
     const idx = k + 1;
     if (!r.qty) return { ok: false, error: `Row # ${idx}: Quantity for Item ${r.itemCode} cannot be zero` };
@@ -417,7 +432,7 @@ export async function updateOrderItems(user: PurchaseUser, req: ActionRequest, r
     if (r.docname && !old) return { ok: false, error: "An item row of this Purchase Order no longer exists. Reload it." };
     if (old) {
       const v = old.values;
-      const unchanged = v.rate === r.rate && v.qty === r.qty && v.conversionFactor === r.conversionFactor && v.uom === r.uom && v.scheduleDate === r.scheduleDate;
+      const unchanged = v.rate === r.rate && v.qty === r.qty && v.conversionFactor === r.conversionFactor && v.uom === r.uom && v.scheduleDate === r.scheduleDate && r.gst === undefined;
       if (unchanged) {
         items.push(v);
         continue;
@@ -427,7 +442,7 @@ export async function updateOrderItems(user: PurchaseUser, req: ActionRequest, r
         return { ok: false, error: `Row #${old.row.idx}: Cannot set Rate if amount is greater than billed amount for Item ${old.row.itemCode}.` };
       }
       const factor = old.row.stockUom === r.uom ? 1 : r.conversionFactor || (await uomFactor(old.row.itemCode, r.uom)) || 1;
-      items.push({ ...v, qty: r.qty, rate: r.rate, uom: r.uom, conversionFactor: factor, scheduleDate: r.scheduleDate, ...priceListTerms(v.priceListRate ?? 0, r.rate) });
+      items.push({ ...v, qty: r.qty, rate: r.rate, uom: r.uom, conversionFactor: factor, scheduleDate: r.scheduleDate, ...priceListTerms(v.priceListRate ?? 0, r.rate), ...typedGst(r.gst) });
       continue;
     }
     // set_order_defaults: a new row from the item master.
@@ -442,6 +457,7 @@ export async function updateOrderItems(user: PurchaseUser, req: ActionRequest, r
       expectedDeliveryDate: null, qty: r.qty, uom: r.uom || d.stockUom, conversionFactor: factor, priceListRate: 0, discountPercentage: 0,
       discountAmount: 0, marginType: null, marginRateOrAmount: 0, rate: r.rate, itemTaxTemplate: d.itemTaxTemplate, warehouse: d.warehouse,
       expenseAccount: d.expenseAccount, costCenter: d.costCenter, applyTds: true, weightPerUnit: d.weightPerUnit,
+      ...typedGst(r.gst),
     });
   }
   if (!items.length) return { ok: false, error: "Items are required" };

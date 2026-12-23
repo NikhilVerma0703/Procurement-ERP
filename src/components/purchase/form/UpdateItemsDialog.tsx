@@ -4,7 +4,9 @@
 // rows in a dialog — Item Code, Reqd by date, Qty, Rate, and in each row's
 // form UOM and Conversion Factor — where rows may be changed, added and
 // removed. The server checks received and billed quantities and recomputes
-// the whole PO (transitions.ts, updateOrderItems).
+// the whole PO (transitions.ts, updateOrderItems). Each row's form also takes
+// its SGST %, CGST % and IGST % (procurement, 07-12-2026: the tax of an approved
+// PO could not be changed); a row whose GST is not touched keeps it as it was.
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { itemFetch, uomFactorFetch } from "@/app/purchase/orders/fetches";
@@ -20,7 +22,13 @@ interface Row {
   conversionFactor: number;
   qty: number;
   rate: number;
+  /** Typed in the dialog; absent: kept as it was. */
+  gst?: Gst;
 }
+
+interface Gst { igst: number; cgst: number; sgst: number }
+
+const GST_FIELDS: [keyof Gst, string][] = [["sgst", "SGST %"], ["cgst", "CGST %"], ["igst", "IGST %"]];
 
 export function UpdateItemsDialog({ onClose, onUpdate, busy }: { onClose: () => void; onUpdate: (rows: Row[]) => void; busy: boolean }) {
   const f = useForm();
@@ -29,6 +37,12 @@ export function UpdateItemsDialog({ onClose, onUpdate, busy }: { onClose: () => 
     v.items.map((r) => ({ docname: r.id, itemCode: r.itemCode, scheduleDate: r.scheduleDate, uom: r.uom, conversionFactor: Number(r.conversionFactor) || 1, qty: Number(r.qty), rate: Number(r.rate) })),
   );
   const [editing, setEditing] = useState<number | null>(null);
+  // What each stored row charges now (typed, or from its Item Tax Template).
+  const [shownGst] = useState<Map<string, Gst>>(() => new Map(v.items.map((r, k) => {
+    const c = f.figures?.items[k];
+    return [r.id ?? "", { igst: Number(c?.igst ?? 0), cgst: Number(c?.cgst ?? 0), sgst: Number(c?.sgst ?? 0) }];
+  })));
+  const gstOf = (r: Row): Gst => r.gst ?? (r.docname ? shownGst.get(r.docname) : undefined) ?? { igst: 0, cgst: 0, sgst: 0 };
   const set = (i: number, x: Partial<Row>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...x } : r)));
 
   async function pickItem(i: number, code: string | null) {
@@ -72,6 +86,10 @@ export function UpdateItemsDialog({ onClose, onUpdate, busy }: { onClose: () => 
             { key: "date", label: "Reqd by date", required: true, width: "w-36", cell: (r, i) => <DateInput value={r.scheduleDate} onChange={(x) => set(i, { scheduleDate: x ?? "" })} /> },
             { key: "qty", label: "Qty", align: "right", width: "w-28", cell: (r, i) => <NumberInput value={r.qty} onChange={(x) => set(i, { qty: x })} /> },
             { key: "rate", label: "Rate", align: "right", width: "w-36", cell: (r, i) => <NumberInput value={r.rate} trim={false} onChange={(x) => set(i, { rate: x })} /> },
+            ...GST_FIELDS.map(([key, label]) => ({
+              key, label, align: "right" as const, width: "w-24",
+              cell: (r: Row, i: number) => <NumberInput value={gstOf(r)[key]} onChange={(x) => set(i, { gst: { ...gstOf(r), [key]: x } })} />,
+            })),
           ]}
         />
       </Section>
@@ -85,6 +103,16 @@ export function UpdateItemsDialog({ onClose, onUpdate, busy }: { onClose: () => 
               <NumberInput value={rows[editing].conversionFactor} decimals={9} onChange={(x) => set(editing, { conversionFactor: x })} />
             </Field>
           </div>
+          <div className="mt-3 grid gap-x-6 gap-y-3 md:grid-cols-3">
+            {GST_FIELDS.map(([key, label]) => (
+              <Field key={key} label={label}>
+                <NumberInput value={gstOf(rows[editing])[key]} onChange={(x) => set(editing, { gst: { ...gstOf(rows[editing]), [key]: x } })} />
+              </Field>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-gray-500">
+            The GST typed here is charged on this item by the CGST, SGST and IGST rows of Purchase Taxes and Charges; each amount is the row amount × its rate.
+          </p>
         </Section>
       )}
     </RowDialog>
